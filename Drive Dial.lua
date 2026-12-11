@@ -11,9 +11,11 @@ local modes = {
 local AUTO, MANUAL = 1, 5
 local MOUSE_4, MOUSE_5 = 0x05, 0x06
 local PAGE_UP, PAGE_DOWN = 0x21, 0x22
-local ACCELERATE = 71
-local LIMIT_RPM, CUT_MS, RECOVERY_MS = 0.94, 120, 60
-local SHIFT_TIMEOUT_MS, LIMIT_GRACE_MS = 850, 450
+local ACCELERATE, HANDBRAKE = 71, 76
+local LIMIT_RPM, REARM_RPM = 0.92, 0.78
+local CUT_MS, PULSE_MS = 75, 180
+local LAUNCH_HOLD_MS, LAUNCH_MAX_SPEED = 450, 2.5
+local SHIFT_TIMEOUT_MS = 850
 local DAMAGE_AFTER_MS, FAILURE_AFTER_MS = 4000, 12000
 local DAMAGE_PER_SECOND = 160
 local CAN_SHIFT = type(entities.set_next_gear) == "function"
@@ -21,7 +23,7 @@ local mode, show_hud, use_mph = AUTO, true, true
 local active_vehicle, selected_gear, max_gear = 0, nil, nil
 local damage_enabled = true
 local shift_deadline
-local cut_until, limit_since, last_cut, damage_tick = -RECOVERY_MS, nil, nil, nil
+local limit_since, launch_since, damage_tick
 local held = {}
 for _, key in ipairs({MOUSE_5, MOUSE_4, PAGE_UP, PAGE_DOWN}) do
     held[key] = util.is_key_down(key)
@@ -35,7 +37,7 @@ local function pressed(key)
 end
 
 local function reset_limiter()
-    cut_until, limit_since, last_cut, damage_tick = -RECOVERY_MS, nil, nil, nil
+    limit_since, launch_since, damage_tick = nil, nil, nil
 end
 
 local function story_mode()
@@ -137,7 +139,7 @@ local function polar(fraction, radius)
     return math.cos(angle) * radius, math.sin(angle) * radius
 end
 
-local function draw_dial(speed, gear, rpm, limiting)
+local function draw_dial(speed, gear, rpm, limiter_active, cutting)
     local width, height = directx.get_client_size()
     if width <= 0 or height <= 0 then
         return
@@ -180,7 +182,7 @@ local function draw_dial(speed, gear, rpm, limiting)
         end
     end
 
-    local needle_color = limiting and redline or white
+    local needle_color = cutting and redline or white
     local x1, y1 = polar(rpm, 0.027)
     local x2, y2 = polar(rpm, 0.103)
     line(x1, y1, x2, y2, needle_color)
@@ -194,29 +196,41 @@ local function draw_dial(speed, gear, rpm, limiting)
     label(0.032, -0.011, use_mph and "MPH" or "KM/H", 0.43, muted)
     local conversion = use_mph and 2.236936 or 3.6
     label(-0.012, 0.024, ("%03d"):format(math.floor(speed * conversion + 0.5)), 1.70, white)
-    label(-0.012, 0.096, limiting and "REV LIMIT" or profile.name, 0.49,
-        limiting and redline or profile.accent)
+    label(-0.012, 0.096, limiter_active and "REV LIMIT" or profile.name, 0.49,
+        limiter_active and redline or profile.accent)
 end
 
-local function apply_limiter(vehicle, rpm, now)
-    -- Disabled-control input still reports a held throttle during a cut.
+local function apply_limiter(vehicle, rpm, now, handbrake_launch)
+    -- Read physical throttle even on frames where the limiter disables it.
     local throttle = math.max(PAD.GET_CONTROL_NORMAL(0, ACCELERATE),
         PAD.GET_DISABLED_CONTROL_NORMAL(0, ACCELERATE))
-    if throttle <= 0.05 then
+    if throttle <= 0.05 or not VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle) then
         reset_limiter()
-        return false
+        return false, false
     end
 
-    if rpm >= LIMIT_RPM and now >= cut_until + RECOVERY_MS then
-        cut_until, last_cut = now + CUT_MS, now
-        limit_since = limit_since or now
-    end
-    local limiting = limit_since ~= nil and now < cut_until
-    if limiting then
-        PAD.DISABLE_CONTROL_ACTION(0, ACCELERATE, true)
-        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
-    elseif last_cut and now - last_cut > LIMIT_GRACE_MS then
+    if handbrake_launch and throttle >= 0.85 then
+        launch_since = launch_since or now
+    elseif launch_since then
+        -- Leaving the handbrake run must not carry a stationary limit into first gear.
         reset_limiter()
+    end
+
+    local launch_ready = launch_since ~= nil and now - launch_since >= LAUNCH_HOLD_MS
+    if not limit_since and (rpm >= LIMIT_RPM or launch_ready) then
+        limit_since = now
+    end
+
+    local cutting = false
+    if limit_since then
+        local phase = (now - limit_since) % PULSE_MS
+        if not launch_ready and phase >= CUT_MS and rpm < REARM_RPM then
+            reset_limiter()
+        elseif phase < CUT_MS then
+            cutting = true
+            PAD.DISABLE_CONTROL_ACTION(0, ACCELERATE, true)
+            VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
+        end
     end
 
     if damage_enabled and limit_since and now - limit_since >= DAMAGE_AFTER_MS then
@@ -235,7 +249,7 @@ local function apply_limiter(vehicle, rpm, now)
         end
     end
     damage_tick = now
-    return limiting
+    return limit_since ~= nil, cutting
 end
 
 util.create_tick_handler(function()
@@ -264,16 +278,15 @@ util.create_tick_handler(function()
     local current = entities.get_current_gear(pointer)
     local rpm = math.max(0, math.min(1, entities.get_rpm(pointer)))
     local torque = modes[mode].torque
-    local limiting = false
+    local limiter_active, cutting = false, false
     if torque then
         VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, torque)
     elseif mode == MANUAL then
         max_gear = max_gear or drive_gear_count(vehicle)
-        if max_gear < 1 or current <= 0 or forward_speed < 0.5 then
-            -- Let GTA handle stopping, reverse, and the launch into first.
-            selected_gear, shift_deadline = nil, nil
-            reset_limiter()
-        else
+        local handbrake_launch = speed < LAUNCH_MAX_SPEED and forward_speed > -0.5
+            and (PAD.IS_CONTROL_PRESSED(0, HANDBRAKE) or PAD.IS_DISABLED_CONTROL_PRESSED(0, HANDBRAKE))
+        local holding_gear = max_gear > 0 and current >= 1 and forward_speed >= 0.5
+        if holding_gear then
             local now = util.current_time_millis()
             selected_gear = selected_gear or math.min(current, max_gear)
             if shift_deadline then
@@ -291,16 +304,20 @@ util.create_tick_handler(function()
             end
             entities.set_next_gear(pointer, selected_gear)
 
-            if shift_deadline then
-                reset_limiter()
-            else
-                limiting = apply_limiter(vehicle, rpm, now)
-            end
+        else
+            selected_gear, shift_deadline = nil, nil
+        end
+
+        -- The limiter also runs at a standstill, independently of gear control.
+        if not shift_deadline and (holding_gear or handbrake_launch) then
+            limiter_active, cutting = apply_limiter(vehicle, rpm, util.current_time_millis(), handbrake_launch)
+        else
+            reset_limiter()
         end
     end
 
     if show_hud then
         local gear = current > 0 and tostring(current) or (forward_speed < -0.35 and "R" or "N")
-        draw_dial(speed, gear, rpm, limiting)
+        draw_dial(speed, gear, rpm, limiter_active, cutting)
     end
 end)

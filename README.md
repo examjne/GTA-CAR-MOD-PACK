@@ -29,8 +29,11 @@ while leaving the drive mode active.
 - **Auto** uses GTA's stock shifting and torque.
 - **Sport**, **Sport+**, and **Track** shift automatically and apply torque
   boosts of 15%, 25%, and 35%, respectively.
-- **Manual** holds the chosen forward gear. At redline it pulses the throttle
-  and reduces torque while the accelerator is held. If a requested gear fails
+- **Manual** holds the chosen forward gear. At redline it alternates short
+  throttle cuts with full throttle recovery so GTA's engine sound can bounce
+  on the limiter. To try it at a standstill, hold the handbrake and floor the
+  accelerator for about half a second. The gauge displays **REV LIMIT** while
+  the limiter is active. If a requested gear fails
   to engage, Drive Dial returns to the gear GTA actually engaged. GTA handles
   the launch, braking, and reverse.
 - **Redline engine damage** is enabled by default. After roughly four seconds
