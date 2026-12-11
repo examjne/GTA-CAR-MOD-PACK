@@ -20,7 +20,7 @@ local LIMIT_MIN_SPEED_RATIO = 0.8
 local LAUNCH_HOLD_MS, LAUNCH_MAX_SPEED = 450, 2.5
 local SHIFT_TIMEOUT_MS = 850
 local HOT, SMOKING, SHUTDOWN = 0.45, 0.58, 1.0
-local ROADSIDE_REPAIR_MS, LIMP_HEALTH = 3500, 550
+local ROADSIDE_REPAIR_MS, LIMP_HEALTH, REPAIR_RANGE = 3500, 550, 3.75
 local WORKSHOPS = {
     {x = -337, y = -136, z = 39}, {x = 731, y = -1088, z = 22},
     {x = -1155, y = -2007, z = 13}, {x = 1174, y = 2648, z = 38},
@@ -34,7 +34,7 @@ local shift_deadline
 local exit_vehicle, exit_until, exit_task_at = 0, 0, nil
 local limit_since, limit_peak, limit_speed, limit_gear, launch_since
 local engines = {}
-local repair_vehicle, repair_started = 0, nil
+local repair_vehicle, repair_started, repair_from_menu = 0, nil, false
 local rpm_offset, checked_rpm_offset, warned_rpm_offset
 local held = {}
 for _, key in ipairs({MOUSE_5, MOUSE_4, PAGE_UP, PAGE_DOWN, REPAIR_KEY}) do
@@ -386,6 +386,10 @@ local function update_engine(vehicle, pointer, speed, limiting, now)
     end
     if state.heat >= SHUTDOWN and state.fault ~= "stalled" then
         state.fault = "stalled"
+        local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
+        if health > LIMP_HEALTH then
+            VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, LIMP_HEALTH)
+        end
         VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, false, true, true)
         util.toast("Engine shut down from overheating. Stop safely and check under the hood.")
     elseif state.fault == "stalled" and running then
@@ -408,7 +412,7 @@ end
 local function maintain_engines(driven, now)
     for vehicle, state in pairs(engines) do
         if not ENTITY.DOES_ENTITY_EXIST(vehicle) or entities.handle_to_pointer(vehicle) ~= state.pointer
-            or ENTITY.IS_ENTITY_DEAD(vehicle, false) then
+            or VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle) <= 0 then
             stop_smoke(state)
             engines[vehicle] = nil
         else
@@ -424,41 +428,89 @@ local function maintain_engines(driven, now)
     end
 end
 
-local function roadside_repair(now, repair_pressed)
-    local ped = PLAYER.PLAYER_PED_ID()
-    local closest, selected, hood_valid = 2.25^2, 0, false
-    if not menu.is_open() and PED.GET_VEHICLE_PED_IS_IN(ped, false) == 0 then
-        local position = ENTITY.GET_ENTITY_COORDS(ped, false)
-        for vehicle, state in pairs(engines) do
-            if state.fault == "stalled" and ENTITY.GET_ENTITY_SPEED(vehicle) < 0.5
-                and VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle) > 0
-                and VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) == 0 then
-                local bone = ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(vehicle, "bonnet")
-                local hood = bone ~= -1 and ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(vehicle, bone)
-                    or ENTITY.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(vehicle, 0, 1.6, 0.4)
-                local distance = distance_squared(position, hood)
-                if distance < closest then
-                    closest, selected = distance, vehicle
-                    hood_valid = VEHICLE.GET_IS_DOOR_VALID(vehicle, HOOD)
-                end
-            end
+local function clear_repair()
+    repair_vehicle, repair_started, repair_from_menu = 0, nil, false
+end
+
+local function nearby_repair_vehicle(ped)
+    if PED.GET_VEHICLE_PED_IS_IN(ped, false) ~= 0 then
+        return 0
+    end
+    local position = ENTITY.GET_ENTITY_COORDS(ped, false)
+    local selected, closest = 0, REPAIR_RANGE^2
+
+    local function consider(vehicle, check_damage)
+        if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle)
+            or ENTITY.GET_ENTITY_SPEED(vehicle) >= 0.75
+            or VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) ~= 0
+            or VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle) <= 0 or FIRE.IS_ENTITY_ON_FIRE(vehicle) then
+            return
+        end
+        local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
+        if health <= -4000 or (check_damage and health > LIMP_HEALTH) then
+            return
+        end
+        local model = ENTITY.GET_ENTITY_MODEL(vehicle)
+        if not (VEHICLE.IS_THIS_MODEL_A_CAR(model) or VEHICLE.IS_THIS_MODEL_A_BIKE(model)) then
+            return
+        end
+        local bone = ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(vehicle, "bonnet")
+        local hood = bone >= 0 and ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(vehicle, bone)
+            or ENTITY.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(vehicle, 0, 1.6, 0.4)
+        local distance = distance_squared(position, hood)
+        if distance < closest then
+            selected, closest = vehicle, distance
         end
     end
+
+    for vehicle, state in pairs(engines) do
+        if state.fault == "stalled" then
+            consider(vehicle, false)
+        end
+    end
+    local last_vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, true)
+    local state = engines[last_vehicle]
+    -- GTA may stall the engine itself before the script records a thermal shutdown.
+    if not state or not state.fault then
+        consider(last_vehicle, true)
+    end
+    return selected
+end
+
+local function roadside_repair(now, repair_pressed, from_menu)
+    local selected = nearby_repair_vehicle(PLAYER.PLAYER_PED_ID())
     if selected ~= repair_vehicle then
-        repair_vehicle, repair_started = selected, nil
+        clear_repair()
+        repair_vehicle = selected
     end
     if selected == 0 then
+        if from_menu then
+            util.toast("Stand near the hood of your stopped, damaged car after getting out.")
+        end
+        return
+    end
+
+    local hood_closed = VEHICLE.GET_IS_DOOR_VALID(selected, HOOD)
+        and VEHICLE.GET_VEHICLE_DOOR_ANGLE_RATIO(selected, HOOD) < 0.2
+    if from_menu then
+        if hood_closed then
+            VEHICLE.SET_VEHICLE_DOOR_OPEN(selected, HOOD, false, false)
+        end
+        repair_started, repair_from_menu = now, true
+        util.toast("Roadside repair started. Stay near the hood.")
+    elseif menu.is_open() and not repair_from_menu then
+        repair_started = nil
         return
     end
 
     local message
-    if hood_valid and VEHICLE.GET_VEHICLE_DOOR_ANGLE_RATIO(selected, HOOD) < 0.2 then
+    if hood_closed and not repair_from_menu then
         repair_started = nil
         message = "E  Open hood"
         if repair_pressed then
             VEHICLE.SET_VEHICLE_DOOR_OPEN(selected, HOOD, false, false)
         end
-    elseif not util.is_key_down(REPAIR_KEY) then
+    elseif not repair_from_menu and not util.is_key_down(REPAIR_KEY) then
         repair_started = nil
         message = "Hold E  Roadside repair"
     else
@@ -467,18 +519,31 @@ local function roadside_repair(now, repair_pressed)
         message = ("Roadside repair  %d%%"):format(math.floor(progress * 100))
         if progress == 1 then
             local state = engines[selected]
+            if not state then
+                state = {pointer = entities.handle_to_pointer(selected), updated = now}
+                engines[selected] = state
+            end
             state.fault, state.heat = "limp", HOT
             VEHICLE.SET_VEHICLE_ENGINE_HEALTH(selected, LIMP_HEALTH)
-            -- Re-enable normal starting. GTA starts the engine when the player gets in.
             VEHICLE.SET_VEHICLE_ENGINE_ON(selected, false, true, false)
-            if hood_valid then
+            if VEHICLE.GET_IS_DOOR_VALID(selected, HOOD) then
                 VEHICLE.SET_VEHICLE_DOOR_SHUT(selected, HOOD, false)
             end
+            clear_repair()
             util.toast("Roadside repair complete. Limp mode until you repair at a workshop.")
         end
     end
-    directx.draw_text(0.39, 0.83, message, 0, 0.68, white, false)
+
+    HUD.BEGIN_TEXT_COMMAND_DISPLAY_HELP("STRING")
+    HUD.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(message)
+    HUD.END_TEXT_COMMAND_DISPLAY_HELP(0, false, false, -1)
 end
+
+menu.action(root, "Roadside repair", {"drivedialrepair"}, "Start a repair while on foot near a disabled car.", function()
+    if story_mode() and not HUD.IS_PAUSE_MENU_ACTIVE() then
+        roadside_repair(util.current_time_millis(), false, true)
+    end
+end)
 
 local function apply_drive_profile(vehicle, speed, forward_speed, gear, limiting, cutting, engine)
     if limiting then
@@ -539,7 +604,7 @@ util.create_tick_handler(function()
         end
         active_vehicle, selected_gear, max_gear, shift_deadline = 0, nil, nil, nil
         exit_vehicle, exit_until, exit_task_at = 0, 0, nil
-        repair_vehicle, repair_started = 0, nil
+        clear_repair()
         reset_limiter()
         return
     end
@@ -557,11 +622,11 @@ util.create_tick_handler(function()
         if not HUD.IS_PAUSE_MENU_ACTIVE() then
             roadside_repair(now, repair_pressed)
         else
-            repair_vehicle, repair_started = 0, nil
+            clear_repair()
         end
         return
     end
-    repair_vehicle, repair_started = 0, nil
+    clear_repair()
 
     local pointer = entities.handle_to_pointer(vehicle)
     if pointer == 0 then

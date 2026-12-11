@@ -46,7 +46,9 @@ The **Redline engine damage** toggle disables additional heat buildup.
 
 1. After a shutdown, pull over and get out. Walk to the front of the vehicle
    and press **E** to open the hood if it has one.
-2. Hold **E** until the roadside repair completes. This lets the car start
+2. Hold **E** until the roadside repair completes. You can also stand near
+   the front of the stopped car and choose **Drive Dial → Roadside repair**
+   in Stand. Stay beside the car while it works. The engine can then start
    again with reduced power in **Limp Mode**.
 3. Take it to a stock **Los Santos Customs** or **Beeker's Garage** and purchase
    the in-game repair. Drive Dial restores full power when it detects the
