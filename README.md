@@ -40,8 +40,11 @@ the car is nearly stopped.
 
 ## Overheating and repair
 
-Sustained redlining builds heat. The gauge warns you before the engine smokes,
-loses power, and eventually shuts down. Drive Dial pauses heat buildup during
+The gauge shows a simulated engine temperature, starting at 90°C. Sustained
+redlining heats the engine. The warning goes amber before smoke starts around
+119°C. Smoke gets heavier as temperature rises. The engine can shut down only
+after reaching 140°C and spending at least six seconds under load in the
+smoking range. Smoke can linger for a while during cooldown. Drive Dial pauses heat buildup during
 sideways slides, airborne moments, and briefly after a detected impact. GTA's
 normal crash damage still applies. Driving near 60 mph in first gear puts extra
 stress on the engine even with the accelerator released. Shift up or slow down

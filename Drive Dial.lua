@@ -19,7 +19,9 @@ local CUT_MS, PULSE_MS = 45, 115
 local LIMIT_MIN_SPEED_RATIO = 0.8
 local LAUNCH_HOLD_MS, LAUNCH_MAX_SPEED = 450, 2.5
 local SHIFT_TIMEOUT_MS = 850
-local HOT, SMOKING, SHUTDOWN = 0.45, 0.58, 1.0
+local HOT, SMOKING, SMOKE_CLEAR, SHUTDOWN = 0.45, 0.58, 0.48, 1.0
+local NORMAL_TEMP_C, CRITICAL_TEMP_C = 90, 140
+local MIN_SMOKING_SECONDS = 6
 local FIRST_GEAR_OVERSPEED = 60 * 0.44704
 local IMPACT_RECOVERY_MS = 1600
 local ROADSIDE_REPAIR_MS, LIMP_HEALTH, REPAIR_RANGE = 3500, 550, 3.75
@@ -171,6 +173,7 @@ end, true)
 local white = {r = 0.96, g = 0.98, b = 1, a = 0.96}
 local muted = {r = 0.85, g = 0.90, b = 0.94, a = 0.62}
 local track = {r = 0.80, g = 0.87, b = 0.94, a = 0.38}
+local amber = {r = 1, g = 0.72, b = 0.32, a = 0.95}
 local redline = {r = 1, g = 0.29, b = 0.32, a = 0.85}
 local shadow = {r = 0.02, g = 0.03, b = 0.04, a = 0.70}
 
@@ -180,7 +183,7 @@ local function polar(fraction, radius)
     return math.cos(angle) * radius, math.sin(angle) * radius
 end
 
-local function draw_dial(speed, gear, rpm, limiter_active, cutting, warning)
+local function draw_dial(speed, gear, rpm, limiter_active, cutting, warning, heat)
     local width, height = directx.get_client_size()
     if width <= 0 or height <= 0 then
         return
@@ -239,6 +242,9 @@ local function draw_dial(speed, gear, rpm, limiter_active, cutting, warning)
     label(-0.012, 0.024, ("%03d"):format(math.floor(speed * conversion + 0.5)), 1.70, white)
     label(-0.012, 0.096, warning or (limiter_active and "REV LIMIT") or profile.name, 0.49,
         (warning or limiter_active) and redline or profile.accent)
+    local temperature = math.floor(NORMAL_TEMP_C + heat * (CRITICAL_TEMP_C - NORMAL_TEMP_C) + 0.5)
+    local temperature_color = heat >= SMOKING and redline or (heat >= HOT and amber or muted)
+    label(-0.012, 0.122, ("ENGINE  %d°C"):format(temperature), 0.49, temperature_color)
 end
 
 local function set_limiter_rpm(pointer, rpm, target)
@@ -324,14 +330,23 @@ end
 local function stop_smoke(state)
     if state.smoke then
         GRAPHICS.STOP_PARTICLE_FX_LOOPED(state.smoke, false)
-        state.smoke = nil
+        state.smoke, state.smoke_scale = nil, nil
     end
 end
 
 local function update_smoke(vehicle, state)
-    if state.heat < SMOKING then
+    if state.heat < SMOKE_CLEAR then
         stop_smoke(state)
-    elseif not state.smoke then
+        return
+    end
+
+    local scale = state.heat >= 0.84 and 0.95 or 0.65
+    if state.smoke then
+        if state.smoke_scale ~= scale then
+            GRAPHICS.SET_PARTICLE_FX_LOOPED_SCALE(state.smoke, scale)
+            state.smoke_scale = scale
+        end
+    elseif state.heat >= SMOKING then
         if not STREAMING.HAS_NAMED_PTFX_ASSET_LOADED("core") then
             STREAMING.REQUEST_NAMED_PTFX_ASSET("core")
             return
@@ -345,13 +360,13 @@ local function update_smoke(vehicle, state)
         local effect
         if bone == -1 then
             effect = GRAPHICS.START_PARTICLE_FX_LOOPED_ON_ENTITY(
-                "ent_amb_smoke_general", vehicle, 0, 1.15, 0.5, 0, 0, 0, 0.45, false, false, false)
+                "ent_amb_smoke_general", vehicle, 0, 1.15, 0.55, 0, 0, 0, scale, false, false, false)
         else
             effect = GRAPHICS.START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE(
-                "ent_amb_smoke_general", vehicle, 0, 0, 0.15, 0, 0, 0, bone, 0.45, false, false, false)
+                "ent_amb_smoke_general", vehicle, 0, 0, 0.30, 0, 0, 0, bone, scale, false, false, false)
         end
         if effect ~= 0 then
-            state.smoke = effect
+            state.smoke, state.smoke_scale = effect, scale
         end
     end
 end
@@ -400,13 +415,17 @@ local function update_engine(vehicle, pointer, speed, load, now)
         state.heat = math.max(0, state.heat - (0.043 + math.min(speed, 40) * 0.0015) * elapsed)
     end
 
-    if state.heat >= SMOKING and heating and running then
+    if state.heat < SMOKING then
+        state.hot_seconds = nil
+    elseif heating and running then
+        state.hot_seconds = (state.hot_seconds or 0) + elapsed
         local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
         if health > LIMP_HEALTH then
             VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, math.max(LIMP_HEALTH, health - 120 * elapsed))
         end
     end
-    if heating and running and state.heat >= SHUTDOWN and state.fault ~= "stalled" then
+    if heating and running and state.heat >= SHUTDOWN
+        and (state.hot_seconds or 0) >= MIN_SMOKING_SECONDS and state.fault ~= "stalled" then
         state.fault = "stalled"
         local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
         if health > LIMP_HEALTH then
@@ -422,7 +441,7 @@ local function update_engine(vehicle, pointer, speed, load, now)
         local position = ENTITY.GET_ENTITY_COORDS(vehicle, false)
         for _, shop in ipairs(WORKSHOPS) do
             if distance_squared(position, shop) < 45^2 then
-                state.fault, state.heat = nil, 0
+                state.fault, state.heat, state.hot_seconds = nil, 0, nil
                 util.toast("Workshop repair complete. Full power restored.")
                 break
             end
@@ -441,6 +460,9 @@ local function maintain_engines(driven, now)
             if vehicle ~= driven then
                 state.heat = math.max(0, state.heat - 0.055 * (now - state.updated) / 1000)
                 state.updated = now
+                if state.heat < SMOKING then
+                    state.hot_seconds = nil
+                end
             end
             update_smoke(vehicle, state)
             if vehicle ~= driven and state.heat == 0 and not state.fault then
@@ -545,7 +567,7 @@ local function roadside_repair(now, repair_pressed, from_menu)
                 state = {pointer = entities.handle_to_pointer(selected), updated = now}
                 engines[selected] = state
             end
-            state.fault, state.heat = "limp", HOT
+            state.fault, state.heat, state.hot_seconds = "limp", HOT, nil
             VEHICLE.SET_VEHICLE_ENGINE_HEALTH(selected, LIMP_HEALTH)
             VEHICLE.SET_VEHICLE_ENGINE_ON(selected, false, true, false)
             if VEHICLE.GET_IS_DOOR_VALID(selected, HOOD) then
@@ -736,6 +758,8 @@ util.create_tick_handler(function()
 
     if show_hud then
         local gear = current > 0 and tostring(current) or (forward_speed < -0.35 and "R" or "N")
-        draw_dial(speed, gear, math.max(0, math.min(1, entities.get_rpm(pointer))), limiter_active, cutting, warning)
+        local displayed_rpm = math.max(0, math.min(1, entities.get_rpm(pointer)))
+        local heat = engine and engine.heat or 0
+        draw_dial(speed, gear, displayed_rpm, limiter_active, cutting, warning, heat)
     end
 end)
