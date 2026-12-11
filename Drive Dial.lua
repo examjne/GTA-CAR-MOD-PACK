@@ -594,7 +594,7 @@ end
 local function get_tank(vehicle, pointer)
     local tank = tanks[vehicle]
     if not tank or tank.pointer ~= pointer then
-        local starting_percent = math.random(15, 95)
+        local starting_percent = math.random(5, 95)
         tank = {pointer = pointer, liters = FUEL_CAPACITY * starting_percent / 100}
         tanks[vehicle] = tank
     end
@@ -648,14 +648,14 @@ local function usable_pump(pump)
         and not ENTITY.IS_ENTITY_DEAD(pump, false) and not FIRE.IS_ENTITY_ON_FIRE(pump)
 end
 
-local function find_pump(position, car_position, now, search_range)
+local function find_pump(position, car_position, now)
     if now >= pump_scan_at then
         pump_scan_at = now + 350
         nearby_pump = 0
-        local closest = search_range^2
+        local closest = PUMP_RANGE^2
         for _, model in ipairs(PUMP_MODELS) do
             local pump = OBJECT.GET_CLOSEST_OBJECT_OF_TYPE(position.x, position.y, position.z,
-                search_range, model, false, false, false)
+                PUMP_RANGE, model, false, false, false)
             if usable_pump(pump) then
                 local candidate = ENTITY.GET_ENTITY_COORDS(pump, false)
                 local distance = distance_squared(position, candidate)
@@ -667,7 +667,7 @@ local function find_pump(position, car_position, now, search_range)
     end
     if usable_pump(nearby_pump) then
         local candidate = ENTITY.GET_ENTITY_COORDS(nearby_pump, false)
-        if distance_squared(position, candidate) <= search_range^2
+        if distance_squared(position, candidate) <= PUMP_RANGE^2
             and distance_squared(car_position, candidate) <= VEHICLE_PUMP_RANGE^2 then
             return true
         end
@@ -680,7 +680,7 @@ local function find_pump(position, car_position, now, search_range)
             and math.abs(center[3] - position.z) <= 8 then
             for _, coords in ipairs(station.pumps) do
                 local pump = {x = coords[1], y = coords[2], z = coords[3]}
-                if distance_squared(position, pump) <= search_range^2
+                if distance_squared(position, pump) <= PUMP_RANGE^2
                     and distance_squared(car_position, pump) <= VEHICLE_PUMP_RANGE^2 then
                     return true
                 end
@@ -726,36 +726,27 @@ local function buy_fuel(stat, tank, limit)
         liters, cost, tank.liters, FUEL_CAPACITY)
 end
 
-local function refuel_target(now, use_menu)
+local function refuel_target(now)
     if not fuel_enabled then
         return nil, "Enable Drive Dial > Fuel system first."
     end
 
     local ped = PLAYER.PLAYER_PED_ID()
-    local seated = PED.GET_VEHICLE_PED_IS_IN(ped, false)
-    if not use_menu and seated ~= 0 then
-        return nil
-    end
-    local vehicle
-    if seated ~= 0 then
-        if VEHICLE.GET_PED_IN_VEHICLE_SEAT(seated, -1, false) ~= ped then
-            return nil, "Use the driver's seat or stand by the pump."
-        end
-        vehicle = seated
-    else
-        vehicle = last_driven_for_fuel
-        if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle)
-            or not tanks[vehicle] or entities.handle_to_pointer(vehicle) ~= tanks[vehicle].pointer then
-            vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, true)
-        end
+    if PED.GET_VEHICLE_PED_IS_IN(ped, false) ~= 0 then
+        return nil, "Get out of the car and stand beside the pump to refuel."
     end
 
+    local vehicle = last_driven_for_fuel
+    if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle)
+        or not tanks[vehicle] or entities.handle_to_pointer(vehicle) ~= tanks[vehicle].pointer then
+        vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, true)
+    end
     if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle) then
         return nil, "Drive the car first so Drive Dial can track its tank."
     end
     local pointer = entities.handle_to_pointer(vehicle)
     local tank = tanks[vehicle]
-    if pointer == 0 or (seated == 0 and (not tank or tank.pointer ~= pointer)) then
+    if pointer == 0 or not tank or tank.pointer ~= pointer then
         return nil, "Drive the car first so Drive Dial can track its tank."
     end
     if ENTITY.GET_ENTITY_SPEED(vehicle) >= 0.75 then
@@ -770,12 +761,10 @@ local function refuel_target(now, use_menu)
     end
 
     local car_position = ENTITY.GET_ENTITY_COORDS(vehicle, false)
-    local position = seated ~= 0 and car_position or ENTITY.GET_ENTITY_COORDS(ped, false)
-    local search_range = seated ~= 0 and VEHICLE_PUMP_RANGE or PUMP_RANGE
-    if not find_pump(position, car_position, now, search_range) then
+    local position = ENTITY.GET_ENTITY_COORDS(ped, false)
+    if not find_pump(position, car_position, now) then
         return nil, "Park right beside a pump and stay near the car."
     end
-    tank = get_tank(vehicle, pointer)
     if tank.liters >= FUEL_CAPACITY then
         return nil, "The tank is already full."
     end
@@ -787,7 +776,7 @@ local function refuel_near_pump(now)
         next_fill_at, fill_error = nil, nil
         return false
     end
-    local tank, _, stat = refuel_target(now, false)
+    local tank, _, stat = refuel_target(now)
     if not tank then
         next_fill_at, fill_error = nil, nil
         return false
@@ -811,12 +800,12 @@ local function refuel_near_pump(now)
     return true
 end
 
-menu.action(root, "Refuel at pump", {"drivedialrefuel"}, "Buy fuel for your stopped car beside a gas pump.", function()
+menu.action(root, "Refuel at pump", {"drivedialrefuel"}, "Buy fuel while standing beside a gas pump near your parked car.", function()
     if not story_mode() then
         return
     end
     pump_scan_at = 0
-    local tank, reason, stat = refuel_target(util.current_time_millis(), true)
+    local tank, reason, stat = refuel_target(util.current_time_millis())
     if not tank then
         util.toast(reason)
     elseif not stat then

@@ -40,7 +40,7 @@ the car is nearly stopped.
 
 ## Fuel
 
-Each newly driven vehicle starts with a random amount of fuel between 15%
+Each newly driven vehicle starts with a random amount of fuel between 5%
 and 95% of its simulated 55 L tank. Drive Dial keeps the remaining fuel for
 that vehicle when you get out, get back in, or switch cars, including fuel
 you bought. The gauge shows the remaining fuel with a five-segment bar. Idling uses fuel, hard acceleration
@@ -48,10 +48,10 @@ and high RPM use more, and a damaged tank can leak. Under the same driving
 conditions, Sport burns 20% more than Auto, Sport+ 40% more, Track 65% more,
 and Manual 90% more. An empty tank shuts off the engine.
 
-Look for **Gas Station** fuel icons on the main map. Park beside a pump and
-choose **Drive Dial → Refuel at pump** while stopped in the driver's seat or
-standing beside the pump. That action buys as much as you can afford up to a
-full tank. To buy fuel gradually, get out and hold **E** beside the pump.
+Look for **Gas Station** fuel icons on the main map. Park beside a pump,
+get out, and stand beside it. Hold **E** to buy fuel gradually, or choose
+**Drive Dial → Refuel at pump** to buy as much as you can afford up to a full
+tank.
 
 Fuel costs **$4 per liter** from Michael's, Franklin's, or Trevor's Story Mode
 cash. The **Fuel system** toggle disables the simulation, and **Gas station
