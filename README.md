@@ -29,14 +29,26 @@ the car is nearly stopped.
 ## Drive modes
 
 - **Auto** uses GTA's stock shifting and torque.
-- **Sport**, **Sport+**, and **Track** progressively increase throttle torque
-  and add forward acceleration under load. They shift automatically.
-- **Manual** uses the strongest acceleration profile and holds the chosen
-  forward gear. At redline it keeps the accelerator input live and pulses
-  engine RPM and torque about nine times per second. The short drop and
-  recovery imitate the stutter of an ignition-cut limiter using GTA's engine audio. At a
-  standstill, hold the handbrake and floor the accelerator to try it. If a
-  requested gear fails to engage, Drive Dial returns to the last engaged gear.
+- **Sport**, **Sport+**, and **Track** progressively raise acceleration and
+  GTA's vehicle top-speed tuning. They shift automatically.
+- **Manual** uses the strongest tune and holds the chosen forward gear. At
+  redline it leaves the accelerator input live and uses uneven, short RPM and
+  torque cuts with GTA's exhaust pops enabled. The sound comes from the car's
+  engine and exhaust profile. At a standstill, hold the handbrake and floor the
+  accelerator to try it. If a requested gear fails to engage, Drive Dial
+  returns to the last engaged gear.
+
+## Fuel
+
+Each tracked vehicle starts with a simulated 55 L tank. The gauge shows the
+remaining fuel. Idling uses fuel, hard acceleration and high RPM use more, and
+a damaged tank can leak. An empty tank shuts off the engine.
+
+Park your vehicle beside a stock gas pump, get out, and hold **E** while standing
+at the pump. Fuel costs **$4 per liter**, paid from Michael's, Franklin's, or
+Trevor's Story Mode cash. Stop holding **E** to stop filling. The **Fuel system**
+toggle disables this simulation. Fuel levels last for the current script
+session.
 
 ## Overheating and repair
 
@@ -70,7 +82,8 @@ gear count native.
 
 The audible RPM bounce uses a game-build-dependent RPM field. Drive Dial checks
 it against Stand's RPM reading before writing. If it cannot verify the field,
-it reports torque-only limiting in a Stand toast. The RPM field signature is
+it reports torque-only limiting in a Stand toast. Exhaust pops depend on the
+vehicle's sound profile. The RPM field signature is
 documented in [GTAVManualTransmission](https://github.com/ikt32/GTAVManualTransmission/blob/master/Gears/Memory/VehicleExtensions.cpp).
 
 The limiter's short drop and recovery are based on how the
