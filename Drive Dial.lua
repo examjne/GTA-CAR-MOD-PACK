@@ -11,7 +11,8 @@ local modes = {
 local AUTO, MANUAL = 1, 5
 local MOUSE_4, MOUSE_5 = 0x05, 0x06
 local PAGE_UP, PAGE_DOWN = 0x21, 0x22
-local ACCELERATE, HANDBRAKE = 71, 76
+local ACCELERATE, EXIT_VEHICLE, HANDBRAKE = 71, 75, 76
+local EXIT_GRACE_MS = 2500
 local LIMIT_RPM, REARM_RPM = 0.92, 0.78
 local CUT_MS, PULSE_MS = 75, 180
 local LAUNCH_HOLD_MS, LAUNCH_MAX_SPEED = 450, 2.5
@@ -23,6 +24,7 @@ local mode, show_hud, use_mph = AUTO, true, true
 local active_vehicle, selected_gear, max_gear = 0, nil, nil
 local damage_enabled = true
 local shift_deadline
+local exit_vehicle, exit_until = 0, 0
 local limit_since, limit_peak, launch_since, damage_tick
 local rpm_offset, checked_rpm_offset, warned_rpm_offset
 local held = {}
@@ -55,6 +57,19 @@ local function driver_vehicle()
     local ped = PLAYER.PLAYER_PED_ID()
     local vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, false)
     if vehicle == 0 or VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) ~= ped then
+        exit_vehicle, exit_until = 0, 0
+        return 0
+    end
+
+    if vehicle ~= exit_vehicle then
+        exit_vehicle, exit_until = 0, 0
+    end
+    local now = util.current_time_millis()
+    if PAD.IS_CONTROL_PRESSED(0, EXIT_VEHICLE) or PAD.IS_DISABLED_CONTROL_PRESSED(0, EXIT_VEHICLE) then
+        exit_vehicle, exit_until = vehicle, now + EXIT_GRACE_MS
+        return 0
+    end
+    if vehicle == exit_vehicle and now < exit_until then
         return 0
     end
 
