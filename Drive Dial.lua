@@ -39,6 +39,37 @@ local PUMP_RANGE, VEHICLE_PUMP_RANGE, REFUEL_INTERVAL_MS = 3.0, 6.0, 500
 local PUMP_MODELS = {
     -2007231801, 1339433404, 1694452750, 1933174915, -462817101, -469694731, -164877493,
 }
+-- Stock station centers, cross-checked against ox_fuel and LegacyFuel map data.
+local GAS_STATIONS = {
+    {-71.28, -1761.16, 29.48},
+    {264.74, -1260.98, 29.18},
+    {1208.66, -1402.64, 35.22},
+    {818.83, -1029.89, 26.17},
+    {1181.27, -329.57, 69.18},
+    {621.07, 269.52, 103.04},
+    {-1437.58, -276.38, 46.21},
+    {-2096.6, -318.15, 13.02},
+    {-1799.03, 803.11, 138.4},
+    {-524.84, -1211.02, 18.18},
+    {2581.56, 361.65, 108.46},
+    {-319.84, -1471.77, 30.55},
+    {175.31, -1561.73, 29.26},
+    {-723.72, -935.51, 19.21},
+    {-2555.31, 2334.01, 33.06},
+    {49.69, 2778.33, 57.88},
+    {264.15, 2607.05, 44.95},
+    {1207.56, 2660.2, 37.81},
+    {2538.0, 2593.83, 37.94},
+    {2680.01, 3265.0, 55.24},
+    {2005.07, 3774.33, 32.18},
+    {1688.42, 4930.85, 42.08},
+    {1039.34, 2671.78, 39.55},
+    {1785.58, 3330.47, 41.38},
+    {1702.79, 6416.86, 33.64},
+    {179.94, 6602.6, 31.85},
+    {-93.98, 6420.1, 31.48},
+}
+local GAS_BLIP_SPRITE = 361
 local CASH_STAT = {
     [util.joaat("player_zero")] = util.joaat("SP0_TOTAL_CASH"),
     [util.joaat("player_one")] = util.joaat("SP1_TOTAL_CASH"),
@@ -57,13 +88,14 @@ local shift_deadline
 local exit_vehicle, exit_until, exit_task_at = 0, 0, nil
 local limit_since, limit_peak, limit_speed, limit_gear, launch_since
 local engines, tanks = {}, {}
-local fuel_enabled = true
+local fuel_enabled, show_gas_stations = true, true
+local gas_blips
 local pump_scan_at, nearby_pump, next_fill_at = 0, 0, nil
 local cash_buffer, fill_error
 local drive_effect
 local last_fuel_sample
 local drive_sample
-local repair_vehicle, repair_started, repair_from_menu = 0, nil, false
+local repair_vehicle, repair_started = 0, nil
 local rpm_offset, checked_rpm_offset, warned_rpm_offset
 local held = {}
 for _, key in ipairs({MOUSE_5, MOUSE_4, PAGE_UP, PAGE_DOWN, REPAIR_KEY}) do
@@ -89,6 +121,31 @@ local function story_mode()
     return not util.is_session_started()
         and not util.is_session_transition_active()
         and not NETWORK.NETWORK_IS_SESSION_ACTIVE()
+end
+
+local function update_station_blips(show)
+    if not show and gas_blips then
+        for _, blip in ipairs(gas_blips) do
+            util.remove_blip(blip)
+        end
+        gas_blips = nil
+    elseif show and not gas_blips then
+        gas_blips = {}
+        for _, coords in ipairs(GAS_STATIONS) do
+            local blip = HUD.ADD_BLIP_FOR_COORD(coords[1], coords[2], coords[3])
+            if blip ~= 0 then
+                HUD.SET_BLIP_SPRITE(blip, GAS_BLIP_SPRITE)
+                HUD.SET_BLIP_DISPLAY(blip, 4)
+                HUD.SET_BLIP_SCALE(blip, 0.8)
+                HUD.SET_BLIP_COLOUR(blip, 2)
+                HUD.SET_BLIP_AS_SHORT_RANGE(blip, false)
+                HUD.BEGIN_TEXT_COMMAND_SET_BLIP_NAME("STRING")
+                HUD.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME("Gas Station")
+                HUD.END_TEXT_COMMAND_SET_BLIP_NAME(blip)
+                gas_blips[#gas_blips + 1] = blip
+            end
+        end
+    end
 end
 
 local function driver_vehicle()
@@ -190,6 +247,9 @@ end, true)
 menu.toggle(root, "Fuel system", {}, "Track fuel and pay for fill-ups at gas pumps.", function(value)
     fuel_enabled = value
     next_fill_at = nil
+end, true)
+menu.toggle(root, "Gas station markers", {}, "Show fuel icons on the map.", function(value)
+    show_gas_stations = value
 end, true)
 menu.toggle(root, "Show speedometer", {}, "Show the right-side gauge while driving.", function(value)
     show_hud = value
@@ -384,7 +444,8 @@ end
 local function get_tank(vehicle, pointer)
     local tank = tanks[vehicle]
     if not tank or tank.pointer ~= pointer then
-        tank = {pointer = pointer, liters = FUEL_CAPACITY}
+        local starting_percent = math.random(15, 95)
+        tank = {pointer = pointer, liters = FUEL_CAPACITY * starting_percent / 100}
         tanks[vehicle] = tank
     end
     return tank
@@ -657,7 +718,7 @@ local function maintain_engines(driven, now)
 end
 
 local function clear_repair()
-    repair_vehicle, repair_started, repair_from_menu = 0, nil, false
+    repair_vehicle, repair_started = 0, nil
 end
 
 local function nearby_repair_vehicle(ped, use_menu)
@@ -711,9 +772,11 @@ local function nearby_repair_vehicle(ped, use_menu)
         end
         local state = engines[vehicle]
         local fault = state and state.pointer == pointer and state.fault
-        if fault ~= "stalled" and (fault == "limp" or health > (use_menu and MENU_REPAIR_HEALTH or LIMP_HEALTH)) then
+        local stopped_engine = use_menu and not VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle)
+        if fault ~= "stalled" and not stopped_engine
+            and (fault == "limp" or health > (use_menu and MENU_REPAIR_HEALTH or LIMP_HEALTH)) then
             refusal = fault == "limp" and "The car is already in limp mode. Use a workshop for a full repair."
-                or "Drive Dial found no engine damage to repair."
+                or "The engine is running without significant damage."
             return
         end
         selected, closest = vehicle, distance
@@ -732,43 +795,83 @@ local function nearby_repair_vehicle(ped, use_menu)
     return selected, refusal
 end
 
-local function roadside_repair(now, repair_pressed, from_menu)
+local function patch_engine(vehicle, ped, now)
+    local pointer = entities.handle_to_pointer(vehicle)
+    local state = engines[vehicle]
+    if not state or state.pointer ~= pointer then
+        state = {pointer = pointer, updated = now}
+        engines[vehicle] = state
+    end
+    state.fault, state.heat, state.hot_seconds = "limp", HOT, nil
+    state.restart_attempts, state.next_restart = 0, now
+    VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, LIMP_HEALTH)
+    VEHICLE.SET_VEHICLE_UNDRIVEABLE(vehicle, false)
+    if VEHICLE.GET_IS_DOOR_VALID(vehicle, HOOD) then
+        VEHICLE.SET_VEHICLE_DOOR_SHUT(vehicle, HOOD, false)
+    end
+    clear_repair()
+    if PED.GET_VEHICLE_PED_IS_IN(ped, false) == vehicle then
+        util.toast("Engine patched. Checking restart.")
+    else
+        VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, false, true, false)
+        util.toast("Engine patched. Get back in to test the restart.")
+    end
+end
+
+local function check_repaired_engine(vehicle, state, now)
+    if VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle) and VEHICLE.IS_VEHICLE_DRIVEABLE(vehicle, false) then
+        state.restart_attempts, state.next_restart = nil, nil
+        util.toast("Engine running in limp mode. Visit a workshop for full power.")
+        return
+    end
+    if now < state.next_restart then
+        return
+    end
+
+    if state.restart_attempts >= 2 then
+        state.restart_attempts, state.next_restart = nil, nil
+        util.toast("GTA couldn't restart this engine. The roadside repair did not restore driveability.")
+        return
+    end
+
+    if state.restart_attempts == 1 then
+        -- Reset GTA's mechanical damage flags, then restore the roadside limits.
+        local body_health = VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle)
+        local tank_health = VEHICLE.GET_VEHICLE_PETROL_TANK_HEALTH(vehicle)
+        VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, LIMP_HEALTH)
+        VEHICLE.SET_VEHICLE_FIXED(vehicle)
+        VEHICLE.SET_VEHICLE_BODY_HEALTH(vehicle, body_health)
+        VEHICLE.SET_VEHICLE_PETROL_TANK_HEALTH(vehicle, math.max(tank_health, 650))
+    end
+    VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, LIMP_HEALTH)
+    VEHICLE.SET_VEHICLE_UNDRIVEABLE(vehicle, false)
+    VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, true, true, false)
+    state.restart_attempts = state.restart_attempts + 1
+    state.next_restart = now + 650
+end
+
+local function roadside_repair(now, repair_pressed)
     local ped = PLAYER.PLAYER_PED_ID()
-    local selected, refusal = nearby_repair_vehicle(ped, from_menu or repair_from_menu)
+    local selected = nearby_repair_vehicle(ped, false)
     if selected ~= repair_vehicle then
         clear_repair()
         repair_vehicle = selected
     end
-    if selected == 0 then
-        if from_menu then
-            util.toast(refusal or "Stop the car, then try again from the driver seat or nearby.")
-        end
-        return
-    end
-
-    local seated = PED.GET_VEHICLE_PED_IS_IN(ped, false) == selected
-    local hood_closed = not seated and VEHICLE.GET_IS_DOOR_VALID(selected, HOOD)
-        and VEHICLE.GET_VEHICLE_DOOR_ANGLE_RATIO(selected, HOOD) < 0.2
-    if from_menu then
-        if hood_closed then
-            VEHICLE.SET_VEHICLE_DOOR_OPEN(selected, HOOD, false, false)
-        end
-        repair_started, repair_from_menu = now, true
-        util.toast(seated and "Roadside repair started. Keep the car stopped."
-            or "Roadside repair started. Stay beside the car.")
-    elseif menu.is_open() and not repair_from_menu then
+    if selected == 0 or menu.is_open() then
         repair_started = nil
         return
     end
 
+    local hood_closed = VEHICLE.GET_IS_DOOR_VALID(selected, HOOD)
+        and VEHICLE.GET_VEHICLE_DOOR_ANGLE_RATIO(selected, HOOD) < 0.2
     local message
-    if hood_closed and not repair_from_menu then
+    if hood_closed then
         repair_started = nil
         message = "E  Open hood"
         if repair_pressed then
             VEHICLE.SET_VEHICLE_DOOR_OPEN(selected, HOOD, false, false)
         end
-    elseif not repair_from_menu and not util.is_key_down(REPAIR_KEY) then
+    elseif not util.is_key_down(REPAIR_KEY) then
         repair_started = nil
         message = "Hold E  Roadside repair"
     else
@@ -776,31 +879,23 @@ local function roadside_repair(now, repair_pressed, from_menu)
         local progress = math.min(1, (now - repair_started) / ROADSIDE_REPAIR_MS)
         message = ("Roadside repair  %d%%"):format(math.floor(progress * 100))
         if progress == 1 then
-            local state = engines[selected]
-            if not state then
-                state = {pointer = entities.handle_to_pointer(selected), updated = now}
-                engines[selected] = state
-            end
-            state.fault, state.heat, state.hot_seconds = "limp", HOT, nil
-            state.start_on_entry = not seated
-            VEHICLE.SET_VEHICLE_ENGINE_HEALTH(selected, LIMP_HEALTH)
-            VEHICLE.SET_VEHICLE_UNDRIVEABLE(selected, false)
-            VEHICLE.SET_VEHICLE_ENGINE_ON(selected, seated, true, false)
-            if VEHICLE.GET_IS_DOOR_VALID(selected, HOOD) then
-                VEHICLE.SET_VEHICLE_DOOR_SHUT(selected, HOOD, false)
-            end
-            clear_repair()
-            util.toast("Roadside repair complete. Limp mode until you repair at a workshop.")
+            patch_engine(selected, ped, now)
         end
     end
-
     directx.draw_text(0.38, 0.80, message, 0, 0.74, white, false)
 end
 
-menu.action(root, "Roadside repair", {"drivedialrepair"}, "Repair a stopped, damaged car from the driver seat or nearby.", function()
-    if story_mode() and not HUD.IS_PAUSE_MENU_ACTIVE() then
-        roadside_repair(util.current_time_millis(), false, true)
+menu.action(root, "Roadside repair", {"drivedialrepair"}, "Patch a stopped car and check that the engine restarts.", function()
+    if not story_mode() then
+        return
     end
+    local ped = PLAYER.PLAYER_PED_ID()
+    local vehicle, refusal = nearby_repair_vehicle(ped, true)
+    if vehicle == 0 then
+        util.toast(refusal or "Stop the car, then try again from the driver seat or nearby.")
+        return
+    end
+    patch_engine(vehicle, ped, util.current_time_millis())
 end)
 
 local function release_drive_effects()
@@ -882,6 +977,7 @@ local function apply_drive_profile(vehicle, speed, forward_speed, gear, limiting
 end
 
 util.on_stop(function()
+    update_station_blips(false)
     if story_mode() then
         release_drive_effects()
     end
@@ -903,6 +999,7 @@ util.create_tick_handler(function()
     local repair_pressed = pressed(REPAIR_KEY)
     local now = util.current_time_millis()
     if not story_mode() then
+        update_station_blips(false)
         for _, state in pairs(engines) do
             stop_smoke(state)
         end
@@ -914,6 +1011,7 @@ util.create_tick_handler(function()
         reset_limiter()
         return
     end
+    update_station_blips(fuel_enabled and show_gas_stations)
     local vehicle = driver_vehicle()
     local accept_binds = vehicle ~= 0 and not menu.is_open()
     if accept_binds and next_mode ~= previous_mode then
@@ -937,10 +1035,6 @@ util.create_tick_handler(function()
         end
         return
     end
-    if repair_from_menu and repair_vehicle == vehicle then
-        roadside_repair(now, false)
-        return
-    end
     clear_repair()
     next_fill_at = nil
 
@@ -958,9 +1052,8 @@ util.create_tick_handler(function()
     local empty = tank and tank.liters <= 0
     local engine = engines[vehicle]
     local fault = engine and engine.pointer == pointer and engine.fault
-    if fault == "limp" and engine.start_on_entry and not empty then
-        engine.start_on_entry = nil
-        VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, true, true, false)
+    if fault == "limp" and engine.restart_attempts and not empty then
+        check_repaired_engine(vehicle, engine, now)
     end
     local effect = get_drive_effect(vehicle, pointer)
     apply_top_speed(effect, not empty and not fault and modes[mode].tune or 0)

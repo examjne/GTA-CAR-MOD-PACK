@@ -40,17 +40,19 @@ the car is nearly stopped.
 
 ## Fuel
 
-Each tracked vehicle starts with a simulated 55 L tank. The gauge shows the
-remaining fuel with a five-segment bar. Idling uses fuel, hard acceleration
+Each newly driven vehicle starts with a random amount of fuel between 15%
+and 95% of its simulated 55 L tank. Drive Dial keeps the remaining fuel for
+that vehicle when you get out, get back in, or switch cars, including fuel
+you bought. The gauge shows the remaining fuel with a five-segment bar. Idling uses fuel, hard acceleration
 and high RPM use more, and a damaged tank can leak. Under the same driving
 conditions, Sport burns 20% more than Auto, Sport+ 40% more, Track 65% more,
 and Manual 90% more. An empty tank shuts off the engine.
 
-Park your vehicle beside a stock gas pump, get out, and hold **E** while standing
-at the pump. Fuel costs **$4 per liter**, paid from Michael's, Franklin's, or
+Look for **Gas Station** fuel icons on the main map. Drive Dial marks 27 stock
+stations. Park beside a pump, get out, and hold **E** while standing at it. Fuel costs **$4 per liter**, paid from Michael's, Franklin's, or
 Trevor's Story Mode cash. Stop holding **E** to stop filling. The **Fuel system**
-toggle disables this simulation. Fuel levels last for the current script
-session.
+toggle disables this simulation. **Gas station markers** hides the map icons.
+Fuel levels last for the current script session.
 
 ## Overheating and repair
 
@@ -67,11 +69,11 @@ buildup.
 
 1. After a shutdown, pull over and get out. Walk to the front of the vehicle
    and press **E** to open the hood if it has one.
-2. Hold **E** until the roadside repair completes. If the hood prompt is
-   missing, choose **Drive Dial → Roadside repair** from the driver's seat
-   or while beside the stopped car. Keep the car stopped and stay nearby.
-   Drive Dial restarts the engine in **Limp Mode** when the repair finishes
-   or when you get back in. If the tank is empty, refuel first.
+2. Hold **E** to patch the engine. You can also use **Drive Dial → Roadside
+   repair** from the driver's seat or while beside the stopped car. The menu
+   action applies the patch immediately. Get in if you are outside. Drive Dial
+   checks the restart and reports whether GTA made the car driveable in **Limp
+   Mode**. If the tank is empty, refuel first.
 3. Take it to a stock **Los Santos Customs** or **Beeker's Garage** and purchase
    the in-game repair. Drive Dial restores full power when it detects the
    repaired engine near the shop.
