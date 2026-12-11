@@ -3,13 +3,20 @@ util.require_natives(1681379138)
 
 local modes = {
     {name = "AUTO", accent = {r = 0.25, g = 0.86, b = 0.92, a = 1}},
-    {name = "SPORT", accent = {r = 1, g = 0.49, b = 0.25, a = 1}},
+    {name = "SPORT", torque = 1.15, accent = {r = 1, g = 0.65, b = 0.30, a = 1}},
+    {name = "SPORT+", torque = 1.25, accent = {r = 1, g = 0.46, b = 0.25, a = 1}},
+    {name = "TRACK", torque = 1.35, accent = {r = 0.96, g = 0.32, b = 0.44, a = 1}},
     {name = "MANUAL", accent = {r = 0.48, g = 0.94, b = 0.62, a = 1}},
 }
-local AUTO, SPORT, MANUAL = 1, 2, 3
+local AUTO, MANUAL = 1, 5
+local MOUSE_4, MOUSE_5 = 0x05, 0x06
+local ACCELERATE = 71
+local LIMIT_RPM, RESUME_RPM, CUT_MS, RECOVERY_MS = 0.97, 0.91, 95, 35
 local CAN_SHIFT = type(entities.set_next_gear) == "function"
 local mode, show_hud, use_mph = AUTO, true, true
 local active_vehicle, selected_gear, max_gear = 0, nil, nil
+local up_held, down_held = util.is_key_down(MOUSE_4), util.is_key_down(MOUSE_5)
+local cut_until
 
 local function story_mode()
     return not util.is_session_started()
@@ -52,7 +59,7 @@ local function cycle_mode()
         mode = AUTO
         util.toast("Manual requires a Stand version with entities.set_next_gear.")
     end
-    selected_gear = nil
+    selected_gear, cut_until = nil, nil
     util.toast("Drive Dial  /  " .. modes[mode].name)
 end
 
@@ -72,14 +79,18 @@ local function shift(delta)
     end
     local current = entities.get_current_gear(pointer)
     if current >= 1 then
-        selected_gear = math.max(1, math.min(max_gear, (selected_gear or current) + delta))
+        local target = selected_gear or current
+        selected_gear = math.max(1, math.min(max_gear, target + delta))
+        if selected_gear ~= target then
+            cut_until = nil
+        end
     end
 end
 
 local root = menu.list(menu.my_root(), "Drive Dial", {}, "Story Mode speedometer and drive modes")
-menu.action(root, "Cycle drive mode", {"drivedialmode"}, "Automatic, Sport, and Manual.", cycle_mode)
-menu.action(root, "Upshift", {"drivedialup"}, "Shift up one gear in Manual.", function() shift(1) end)
-menu.action(root, "Downshift", {"drivedialdown"}, "Shift down one gear in Manual.", function() shift(-1) end)
+menu.action(root, "Cycle drive mode", {"drivedialmode"}, "Cycle Auto, Sport, Sport+, Track, and Manual.", cycle_mode)
+menu.action(root, "Upshift", {"drivedialup"}, "Shift up one gear in Manual. Default: Mouse 4.", function() shift(1) end)
+menu.action(root, "Downshift", {"drivedialdown"}, "Shift down one gear in Manual. Default: Mouse 5.", function() shift(-1) end)
 menu.toggle(root, "Show speedometer", {}, "Show the right-side gauge while driving.", function(value)
     show_hud = value
 end, true)
@@ -87,59 +98,88 @@ menu.toggle(root, "Use MPH", {}, "Turn off to display km/h.", function(value)
     use_mph = value
 end, true)
 
-local panel = {r = 0.034, g = 0.052, b = 0.076, a = 0.94}
-local inset = {r = 0.09, g = 0.126, b = 0.17, a = 1}
-local border = {r = 0.19, g = 0.24, b = 0.30, a = 0.88}
-local text = {r = 0.94, g = 0.97, b = 1, a = 1}
-local muted = {r = 0.62, g = 0.71, b = 0.80, a = 1}
-local redline = {r = 1, g = 0.31, b = 0.27, a = 1}
+local white = {r = 0.96, g = 0.98, b = 1, a = 0.96}
+local muted = {r = 0.85, g = 0.90, b = 0.94, a = 0.62}
+local track = {r = 0.80, g = 0.87, b = 0.94, a = 0.38}
+local redline = {r = 1, g = 0.29, b = 0.32, a = 0.85}
+local shadow = {r = 0.02, g = 0.03, b = 0.04, a = 0.70}
 
-local function draw_dial(speed, gear, rpm)
-    local accent = modes[mode].accent
+local ARC_START, ARC_SWEEP = math.rad(138), math.rad(236)
+local function polar(fraction, radius)
+    local angle = ARC_START + fraction * ARC_SWEEP
+    return math.cos(angle) * radius, math.sin(angle) * radius
+end
+
+local function draw_dial(speed, gear, rpm, limiting)
     local width, height = directx.get_client_size()
     if width <= 0 or height <= 0 then
         return
     end
 
-    local scale = (16 / 9) * height / width
-    local x, y = 0.976 - 0.18 * scale, 0.60
-    local function rect(left, top, w, h, color)
-        directx.draw_rect(x + left * scale, y + top, w * scale, h, color)
+    local aspect = height / width
+    local cx, cy = 0.974 - 0.112 * aspect, 0.824
+    local profile = modes[mode]
+    local function line(x1, y1, x2, y2, color)
+        directx.draw_line(cx + x1 * aspect, cy + y1, cx + x2 * aspect, cy + y2, color, color)
     end
-    local function label(left, top, value, size, color)
-        directx.draw_text(x + left * scale, y + top, value, 0, size, color, false)
+    local function label(x, y, value, size, color)
+        local px, py = cx + x * aspect, cy + y
+        directx.draw_text(px + 0.001, py + 0.002, value, 0, size, shadow, false)
+        directx.draw_text(px, py, value, 0, size, color, false)
     end
 
-    rect(0, 0, 0.18, 0.175, border)
-    rect(0.001, 0.002, 0.178, 0.171, panel)
-    rect(0.001, 0.002, 0.178, 0.003, accent)
-    label(0.011, 0.012, modes[mode].name, 0.55, accent)
-
-    local units = use_mph and "MPH" or "KM/H"
-    local conversion = use_mph and 2.236936 or 3.6
-    label(0.010, 0.035, ("%03d"):format(math.floor(speed * conversion + 0.5)), 1.48, text)
-    label(0.012, 0.094, units, 0.48, muted)
-
-    rect(0.124, 0.036, 0.045, 0.072, inset)
-    label(0.132, 0.041, "GEAR", 0.40, muted)
-    label(0.137, 0.059, gear, 0.95, text)
-
-    rect(0.011, 0.119, 0.158, 0.001, border)
-    label(0.011, 0.127, "RPM", 0.43, muted)
-    for index = 1, 12 do
-        local fill = math.max(0, math.min(1, rpm * 12 - index + 1))
-        local left = 0.011 + (index - 1) * 0.0132
-        rect(left, 0.151, 0.0115, 0.009, inset)
-        if fill > 0 then
-            rect(left, 0.151, 0.0115 * fill, 0.009, index >= 11 and redline or accent)
+    local radius, steps = 0.106, 36
+    for step = 1, steps do
+        local from, to = (step - 1) / steps, step / steps
+        local x1, y1 = polar(from, radius)
+        local x2, y2 = polar(to, radius)
+        local color = to > 0.84 and redline or track
+        line(x1, y1, x2, y2, color)
+        if to > 0.84 then
+            x1, y1 = polar(from, radius - 0.002)
+            x2, y2 = polar(to, radius - 0.002)
+            line(x1, y1, x2, y2, color)
         end
     end
+    for tick = 0, 24 do
+        local fraction = tick / 24
+        local major = tick % 3 == 0
+        local x1, y1 = polar(fraction, radius)
+        local x2, y2 = polar(fraction, major and 0.093 or 0.100)
+        line(x1, y1, x2, y2, fraction >= 0.875 and redline or muted)
+        if major then
+            local tx, ty = polar(fraction, 0.079)
+            label(tx - 0.005, ty - 0.008, tostring(tick // 3), 0.36, muted)
+        end
+    end
+
+    local needle_color = limiting and redline or white
+    local x1, y1 = polar(rpm, 0.027)
+    local x2, y2 = polar(rpm, 0.103)
+    line(x1, y1, x2, y2, needle_color)
+
+    for step = 1, 28 do
+        local a, b = step * 2 * math.pi / 28, (step - 1) * 2 * math.pi / 28
+        line(math.cos(a) * 0.022, math.sin(a) * 0.022,
+            math.cos(b) * 0.022, math.sin(b) * 0.022, profile.accent)
+    end
+    label(#gear == 1 and -0.009 or -0.015, -0.018, gear, 0.83, profile.accent)
+    label(0.032, -0.011, use_mph and "MPH" or "KM/H", 0.43, muted)
+    local conversion = use_mph and 2.236936 or 3.6
+    label(-0.012, 0.024, ("%03d"):format(math.floor(speed * conversion + 0.5)), 1.70, white)
+    label(-0.012, 0.096, limiting and "REV LIMIT" or profile.name, 0.49,
+        limiting and redline or profile.accent)
 end
 
 util.create_tick_handler(function()
+    local up, down = util.is_key_down(MOUSE_4), util.is_key_down(MOUSE_5)
+    local press_up, press_down = up and not up_held, down and not down_held
+    up_held, down_held = up, down
+
     local vehicle = driver_vehicle()
     if vehicle ~= active_vehicle then
         active_vehicle, selected_gear, max_gear = vehicle, nil, nil
+        cut_until = nil
     end
     if vehicle == 0 then
         return
@@ -153,22 +193,39 @@ util.create_tick_handler(function()
     local speed = ENTITY.GET_ENTITY_SPEED(vehicle)
     local forward_speed = ENTITY.GET_ENTITY_SPEED_VECTOR(vehicle, true).y
     local current = entities.get_current_gear(pointer)
-    if mode == SPORT then
-        -- GTA applies this torque multiplier for the current frame.
-        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 1.15)
+    local rpm = math.max(0, math.min(1, entities.get_rpm(pointer)))
+    local torque = modes[mode].torque
+    local limiting = false
+    if torque then
+        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, torque)
     elseif mode == MANUAL then
         max_gear = max_gear or drive_gear_count(vehicle)
         if max_gear < 1 or current <= 0 or forward_speed < 0.5 then
             -- Let GTA handle stopping, reverse, and the launch into first.
-            selected_gear = nil
+            selected_gear, cut_until = nil, nil
         else
             selected_gear = selected_gear or math.min(current, max_gear)
+            if press_up ~= press_down and not menu.is_open() then
+                shift(press_up and 1 or -1)
+            end
             entities.set_next_gear(pointer, selected_gear)
+
+            local now = util.current_time_millis()
+            if rpm <= RESUME_RPM or selected_gear ~= current then
+                cut_until = nil
+            elseif rpm >= LIMIT_RPM and (not cut_until or now >= cut_until + RECOVERY_MS)
+                and PAD.IS_CONTROL_PRESSED(0, ACCELERATE) then
+                cut_until = now + CUT_MS
+            end
+            limiting = cut_until ~= nil and now < cut_until
+            if limiting then
+                PAD.DISABLE_CONTROL_ACTION(0, ACCELERATE, true)
+            end
         end
     end
 
     if show_hud then
         local gear = current > 0 and tostring(current) or (forward_speed < -0.35 and "R" or "N")
-        draw_dial(speed, gear, entities.get_rpm(pointer))
+        draw_dial(speed, gear, rpm, limiting)
     end
 end)
