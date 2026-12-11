@@ -2,11 +2,11 @@
 util.require_natives(1681379138)
 
 local modes = {
-    {name = "AUTO", accent = {r = 0.25, g = 0.86, b = 0.92, a = 1}},
-    {name = "SPORT", torque = 1.28, assist = 0.65, tune = 8, accent = {r = 1, g = 0.65, b = 0.30, a = 1}},
-    {name = "SPORT+", torque = 1.43, assist = 1.00, tune = 15, accent = {r = 1, g = 0.46, b = 0.25, a = 1}},
-    {name = "TRACK", torque = 1.59, assist = 1.40, tune = 23, accent = {r = 0.96, g = 0.32, b = 0.44, a = 1}},
-    {name = "MANUAL", torque = 1.72, assist = 1.75, tune = 32, accent = {r = 0.48, g = 0.94, b = 0.62, a = 1}},
+    {name = "AUTO", fuel_rate = 1.00, accent = {r = 0.25, g = 0.86, b = 0.92, a = 1}},
+    {name = "SPORT", fuel_rate = 1.20, torque = 1.28, assist = 0.65, tune = 8, accent = {r = 1, g = 0.65, b = 0.30, a = 1}},
+    {name = "SPORT+", fuel_rate = 1.40, torque = 1.43, assist = 1.00, tune = 15, accent = {r = 1, g = 0.46, b = 0.25, a = 1}},
+    {name = "TRACK", fuel_rate = 1.65, torque = 1.59, assist = 1.40, tune = 23, accent = {r = 0.96, g = 0.32, b = 0.44, a = 1}},
+    {name = "MANUAL", fuel_rate = 1.90, torque = 1.72, assist = 1.75, tune = 32, accent = {r = 0.48, g = 0.94, b = 0.62, a = 1}},
 }
 local AUTO, MANUAL = 1, 5
 local MOUSE_4, MOUSE_5 = 0x05, 0x06
@@ -33,6 +33,7 @@ local MIN_SMOKING_SECONDS = 6
 local FIRST_GEAR_OVERSPEED = 60 * 0.44704
 local IMPACT_RECOVERY_MS = 1600
 local ROADSIDE_REPAIR_MS, LIMP_HEALTH, REPAIR_RANGE = 3500, 550, 3.75
+local MENU_REPAIR_HEALTH = 850
 local FUEL_CAPACITY, FUEL_PRICE = 55, 4
 local PUMP_RANGE, VEHICLE_PUMP_RANGE, REFUEL_INTERVAL_MS = 3.0, 6.0, 500
 local PUMP_MODELS = {
@@ -219,6 +220,9 @@ local function draw_dial(speed, gear, rpm, limiter_active, cutting, warning, hea
     local aspect = height / width
     local cx, cy = 0.974 - 0.112 * aspect, 0.824
     local profile = modes[mode]
+    local function rectangle(x, y, w, h, color)
+        directx.draw_rect(cx + x * aspect, cy + y, w * aspect, h, color)
+    end
     local function line(x1, y1, x2, y2, color)
         directx.draw_line(cx + x1 * aspect, cy + y1, cx + x2 * aspect, cy + y2, color, color)
     end
@@ -267,15 +271,25 @@ local function draw_dial(speed, gear, rpm, limiter_active, cutting, warning, hea
     label(0.032, -0.011, use_mph and "MPH" or "KM/H", 0.43, muted)
     local conversion = use_mph and 2.236936 or 3.6
     label(-0.012, 0.024, ("%03d"):format(math.floor(speed * conversion + 0.5)), 1.70, white)
-    label(-0.012, 0.096, warning or (limiter_active and "REV LIMIT") or profile.name, 0.49,
+    label(-0.080, 0.082, warning or (limiter_active and "REV LIMIT") or profile.name, 0.49,
         (warning or limiter_active) and redline or profile.accent)
     local temperature = math.floor(NORMAL_TEMP_C + heat * (CRITICAL_TEMP_C - NORMAL_TEMP_C) + 0.5)
     local temperature_color = heat >= SMOKING and redline or (heat >= HOT and amber or muted)
-    label(-0.012, 0.122, ("ENGINE  %d°C"):format(temperature), 0.49, temperature_color)
+    label(-0.080, 0.105, ("ENGINE  %d°C"):format(temperature), 0.49, temperature_color)
     if tank then
-        local percent = math.ceil(100 * tank.liters / FUEL_CAPACITY)
-        local color = percent <= 5 and redline or (percent <= 15 and amber or muted)
-        label(-0.012, 0.145, ("FUEL  %d%%"):format(percent), 0.49, color)
+        local fraction = math.max(0, math.min(1, tank.liters / FUEL_CAPACITY))
+        local percent = math.ceil(100 * fraction)
+        local color = percent <= 5 and redline or (percent <= 15 and amber or profile.accent)
+        label(-0.080, 0.128, ("FUEL  %d%%"):format(percent), 0.60,
+            percent <= 15 and color or white)
+        for segment = 0, 4 do
+            local x = 0.028 + segment * 0.017
+            rectangle(x, 0.134, 0.014, 0.010, track)
+            local filled = math.max(0, math.min(1, fraction * 5 - segment))
+            if filled > 0 then
+                rectangle(x, 0.134, 0.014 * filled, 0.010, color)
+            end
+        end
     end
 end
 
@@ -391,7 +405,8 @@ local function update_fuel(vehicle, pointer, rpm, now)
         local rpm_ratio = math.max(0, math.min(1, rpm))
         local leak = math.max(0, 650 - VEHICLE.GET_VEHICLE_PETROL_TANK_HEALTH(vehicle)) * 0.00012
         -- Consumption is scaled for Story Mode trips while keeping idle and load separate.
-        local flow = 0.009 + throttle * (0.024 + 0.055 * rpm_ratio^2) + leak
+        local combustion = 0.009 + throttle * (0.024 + 0.055 * rpm_ratio^2)
+        local flow = combustion * modes[mode].fuel_rate + leak
         tank.liters = math.max(0, tank.liters - flow * elapsed)
     end
     if tank.liters == 0 and (running or not tank.starved) then
@@ -645,72 +660,102 @@ local function clear_repair()
     repair_vehicle, repair_started, repair_from_menu = 0, nil, false
 end
 
-local function nearby_repair_vehicle(ped)
-    if PED.GET_VEHICLE_PED_IS_IN(ped, false) ~= 0 then
+local function nearby_repair_vehicle(ped, use_menu)
+    local seated = PED.GET_VEHICLE_PED_IS_IN(ped, false)
+    if seated ~= 0 and not use_menu then
         return 0
     end
+
     local position = ENTITY.GET_ENTITY_COORDS(ped, false)
     local selected, closest = 0, REPAIR_RANGE^2
+    local refusal
 
-    local function consider(vehicle, check_damage)
-        if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle)
-            or ENTITY.GET_ENTITY_SPEED(vehicle) >= 0.75
-            or VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) ~= 0
-            or VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle) <= 0 or FIRE.IS_ENTITY_ON_FIRE(vehicle) then
-            return
-        end
-        local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
-        if health <= -4000 or (check_damage and health > LIMP_HEALTH) then
+    local function consider(vehicle)
+        if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle) then
             return
         end
         local model = ENTITY.GET_ENTITY_MODEL(vehicle)
         if not (VEHICLE.IS_THIS_MODEL_A_CAR(model) or VEHICLE.IS_THIS_MODEL_A_BIKE(model)) then
             return
         end
+
         local bone = ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(vehicle, "bonnet")
         local hood = bone >= 0 and ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(vehicle, bone)
             or ENTITY.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(vehicle, 0, 1.6, 0.4)
-        local distance = distance_squared(position, hood)
-        if distance < closest then
-            selected, closest = vehicle, distance
+        local distance = seated == vehicle and 0 or distance_squared(position, hood)
+        if use_menu and seated == 0 then
+            distance = math.min(distance, distance_squared(position, ENTITY.GET_ENTITY_COORDS(vehicle, false)))
         end
+        if distance >= closest then
+            return
+        end
+
+        local driver = VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false)
+        if ENTITY.GET_ENTITY_SPEED(vehicle) >= 0.75 or (seated == vehicle and driver ~= ped)
+            or (driver ~= 0 and driver ~= ped) then
+            refusal = "Stop fully before starting a roadside repair."
+            return
+        end
+
+        local pointer = entities.handle_to_pointer(vehicle)
+        local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
+        if pointer == 0 or health <= -4000 or VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle) <= 0
+            or FIRE.IS_ENTITY_ON_FIRE(vehicle) then
+            refusal = "This vehicle is too badly damaged for a roadside repair."
+            return
+        end
+        local tank = tanks[vehicle]
+        if fuel_enabled and tank and tank.pointer == pointer and tank.liters == 0 then
+            refusal = "The tank is empty. Refuel before trying to restart."
+            return
+        end
+        local state = engines[vehicle]
+        local fault = state and state.pointer == pointer and state.fault
+        if fault ~= "stalled" and (fault == "limp" or health > (use_menu and MENU_REPAIR_HEALTH or LIMP_HEALTH)) then
+            refusal = fault == "limp" and "The car is already in limp mode. Use a workshop for a full repair."
+                or "Drive Dial found no engine damage to repair."
+            return
+        end
+        selected, closest = vehicle, distance
     end
 
-    for vehicle, state in pairs(engines) do
-        if state.fault == "stalled" then
-            consider(vehicle, false)
+    if seated ~= 0 then
+        consider(seated)
+    else
+        for vehicle, state in pairs(engines) do
+            if state.fault == "stalled" then
+                consider(vehicle)
+            end
         end
+        consider(PED.GET_VEHICLE_PED_IS_IN(ped, true))
     end
-    local last_vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, true)
-    local state = engines[last_vehicle]
-    -- GTA may stall the engine itself before the script records a thermal shutdown.
-    if not state or not state.fault then
-        consider(last_vehicle, true)
-    end
-    return selected
+    return selected, refusal
 end
 
 local function roadside_repair(now, repair_pressed, from_menu)
-    local selected = nearby_repair_vehicle(PLAYER.PLAYER_PED_ID())
+    local ped = PLAYER.PLAYER_PED_ID()
+    local selected, refusal = nearby_repair_vehicle(ped, from_menu or repair_from_menu)
     if selected ~= repair_vehicle then
         clear_repair()
         repair_vehicle = selected
     end
     if selected == 0 then
         if from_menu then
-            util.toast("Stand near the hood of your stopped, damaged car after getting out.")
+            util.toast(refusal or "Stop the car, then try again from the driver seat or nearby.")
         end
         return
     end
 
-    local hood_closed = VEHICLE.GET_IS_DOOR_VALID(selected, HOOD)
+    local seated = PED.GET_VEHICLE_PED_IS_IN(ped, false) == selected
+    local hood_closed = not seated and VEHICLE.GET_IS_DOOR_VALID(selected, HOOD)
         and VEHICLE.GET_VEHICLE_DOOR_ANGLE_RATIO(selected, HOOD) < 0.2
     if from_menu then
         if hood_closed then
             VEHICLE.SET_VEHICLE_DOOR_OPEN(selected, HOOD, false, false)
         end
         repair_started, repair_from_menu = now, true
-        util.toast("Roadside repair started. Stay near the hood.")
+        util.toast(seated and "Roadside repair started. Keep the car stopped."
+            or "Roadside repair started. Stay beside the car.")
     elseif menu.is_open() and not repair_from_menu then
         repair_started = nil
         return
@@ -737,8 +782,10 @@ local function roadside_repair(now, repair_pressed, from_menu)
                 engines[selected] = state
             end
             state.fault, state.heat, state.hot_seconds = "limp", HOT, nil
+            state.start_on_entry = not seated
             VEHICLE.SET_VEHICLE_ENGINE_HEALTH(selected, LIMP_HEALTH)
-            VEHICLE.SET_VEHICLE_ENGINE_ON(selected, false, true, false)
+            VEHICLE.SET_VEHICLE_UNDRIVEABLE(selected, false)
+            VEHICLE.SET_VEHICLE_ENGINE_ON(selected, seated, true, false)
             if VEHICLE.GET_IS_DOOR_VALID(selected, HOOD) then
                 VEHICLE.SET_VEHICLE_DOOR_SHUT(selected, HOOD, false)
             end
@@ -747,10 +794,10 @@ local function roadside_repair(now, repair_pressed, from_menu)
         end
     end
 
-    show_help(message)
+    directx.draw_text(0.38, 0.80, message, 0, 0.74, white, false)
 end
 
-menu.action(root, "Roadside repair", {"drivedialrepair"}, "Start a repair while on foot near a disabled car.", function()
+menu.action(root, "Roadside repair", {"drivedialrepair"}, "Repair a stopped, damaged car from the driver seat or nearby.", function()
     if story_mode() and not HUD.IS_PAUSE_MENU_ACTIVE() then
         roadside_repair(util.current_time_millis(), false, true)
     end
@@ -890,6 +937,10 @@ util.create_tick_handler(function()
         end
         return
     end
+    if repair_from_menu and repair_vehicle == vehicle then
+        roadside_repair(now, false)
+        return
+    end
     clear_repair()
     next_fill_at = nil
 
@@ -907,6 +958,10 @@ util.create_tick_handler(function()
     local empty = tank and tank.liters <= 0
     local engine = engines[vehicle]
     local fault = engine and engine.pointer == pointer and engine.fault
+    if fault == "limp" and engine.start_on_entry and not empty then
+        engine.start_on_entry = nil
+        VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, true, true, false)
+    end
     local effect = get_drive_effect(vehicle, pointer)
     apply_top_speed(effect, not empty and not fault and modes[mode].tune or 0)
     local limiter_active, cutting, overrev, heat_load = false, false, false, 0

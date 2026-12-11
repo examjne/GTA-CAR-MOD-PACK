@@ -41,8 +41,10 @@ the car is nearly stopped.
 ## Fuel
 
 Each tracked vehicle starts with a simulated 55 L tank. The gauge shows the
-remaining fuel. Idling uses fuel, hard acceleration and high RPM use more, and
-a damaged tank can leak. An empty tank shuts off the engine.
+remaining fuel with a five-segment bar. Idling uses fuel, hard acceleration
+and high RPM use more, and a damaged tank can leak. Under the same driving
+conditions, Sport burns 20% more than Auto, Sport+ 40% more, Track 65% more,
+and Manual 90% more. An empty tank shuts off the engine.
 
 Park your vehicle beside a stock gas pump, get out, and hold **E** while standing
 at the pump. Fuel costs **$4 per liter**, paid from Michael's, Franklin's, or
@@ -65,10 +67,11 @@ buildup.
 
 1. After a shutdown, pull over and get out. Walk to the front of the vehicle
    and press **E** to open the hood if it has one.
-2. Hold **E** until the roadside repair completes. You can also stand near
-   the front of the stopped car and choose **Drive Dial → Roadside repair**
-   in Stand. Stay beside the car while it works. The engine can then start
-   again with reduced power in **Limp Mode**.
+2. Hold **E** until the roadside repair completes. If the hood prompt is
+   missing, choose **Drive Dial → Roadside repair** from the driver's seat
+   or while beside the stopped car. Keep the car stopped and stay nearby.
+   Drive Dial restarts the engine in **Limp Mode** when the repair finishes
+   or when you get back in. If the tank is empty, refuel first.
 3. Take it to a stock **Los Santos Customs** or **Beeker's Garage** and purchase
    the in-game repair. Drive Dial restores full power when it detects the
    repaired engine near the shop.
