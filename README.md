@@ -41,8 +41,12 @@ the car is nearly stopped.
 ## Overheating and repair
 
 Sustained redlining builds heat. The gauge warns you before the engine smokes,
-loses power, and eventually shuts down. A shift or lifting off helps it cool.
-The **Redline engine damage** toggle disables additional heat buildup.
+loses power, and eventually shuts down. Drive Dial pauses heat buildup during
+sideways slides, airborne moments, and briefly after a detected impact. GTA's
+normal crash damage still applies. Driving near 60 mph in first gear puts extra
+stress on the engine even with the accelerator released. Shift up or slow down
+to end that load. The **Redline engine damage** toggle disables additional heat
+buildup.
 
 1. After a shutdown, pull over and get out. Walk to the front of the vehicle
    and press **E** to open the hood if it has one.

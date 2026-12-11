@@ -20,6 +20,8 @@ local LIMIT_MIN_SPEED_RATIO = 0.8
 local LAUNCH_HOLD_MS, LAUNCH_MAX_SPEED = 450, 2.5
 local SHIFT_TIMEOUT_MS = 850
 local HOT, SMOKING, SHUTDOWN = 0.45, 0.58, 1.0
+local FIRST_GEAR_OVERSPEED = 60 * 0.44704
+local IMPACT_RECOVERY_MS = 1600
 local ROADSIDE_REPAIR_MS, LIMP_HEALTH, REPAIR_RANGE = 3500, 550, 3.75
 local WORKSHOPS = {
     {x = -337, y = -136, z = 39}, {x = 731, y = -1088, z = 22},
@@ -34,6 +36,7 @@ local shift_deadline
 local exit_vehicle, exit_until, exit_task_at = 0, 0, nil
 local limit_since, limit_peak, limit_speed, limit_gear, launch_since
 local engines = {}
+local drive_sample
 local repair_vehicle, repair_started, repair_from_menu = 0, nil, false
 local rpm_offset, checked_rpm_offset, warned_rpm_offset
 local held = {}
@@ -353,13 +356,32 @@ local function update_smoke(vehicle, state)
     end
 end
 
-local function update_engine(vehicle, pointer, speed, limiting, now)
+local function sample_road_load(vehicle, speed, velocity, now)
+    local body = VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle)
+    if not drive_sample then
+        drive_sample = {speed = speed, body = body, impact_until = 0}
+    end
+
+    if ENTITY.HAS_ENTITY_COLLIDED_WITH_ANYTHING(vehicle)
+        and (drive_sample.body - body >= 12 or drive_sample.speed - speed >= 3.5) then
+        drive_sample.impact_until = now + IMPACT_RECOVERY_MS
+        reset_limiter()
+    end
+    drive_sample.speed, drive_sample.body = speed, body
+
+    local sliding = speed > LAUNCH_MAX_SPEED
+        and (math.abs(velocity.x) > 0.38 * math.max(velocity.y, 1)
+            or velocity.y <= 0 or control_held(HANDBRAKE))
+    return sliding, now < drive_sample.impact_until
+end
+
+local function update_engine(vehicle, pointer, speed, load, now)
     local state = engines[vehicle]
     if state and state.pointer ~= pointer then
         stop_smoke(state)
         engines[vehicle], state = nil, nil
     end
-    local heating = damage_enabled and limiting
+    local heating = damage_enabled and load > 0
     if not state then
         if not heating then
             return nil
@@ -373,7 +395,7 @@ local function update_engine(vehicle, pointer, speed, limiting, now)
     local running = VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle)
     if heating and running then
         -- Airflow slows the temperature rise. A stationary burnout heats up faster.
-        state.heat = math.min(1, state.heat + (0.135 - math.min(speed, 35) * 0.0014) * elapsed)
+        state.heat = math.min(1, state.heat + load * (0.135 - math.min(speed, 35) * 0.0014) * elapsed)
     else
         state.heat = math.max(0, state.heat - (0.043 + math.min(speed, 40) * 0.0015) * elapsed)
     end
@@ -384,7 +406,7 @@ local function update_engine(vehicle, pointer, speed, limiting, now)
             VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, math.max(LIMP_HEALTH, health - 120 * elapsed))
         end
     end
-    if state.heat >= SHUTDOWN and state.fault ~= "stalled" then
+    if heating and running and state.heat >= SHUTDOWN and state.fault ~= "stalled" then
         state.fault = "stalled"
         local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
         if health > LIMP_HEALTH then
@@ -604,6 +626,7 @@ util.create_tick_handler(function()
         end
         active_vehicle, selected_gear, max_gear, shift_deadline = 0, nil, nil, nil
         exit_vehicle, exit_until, exit_task_at = 0, 0, nil
+        drive_sample = nil
         clear_repair()
         reset_limiter()
         return
@@ -615,6 +638,7 @@ util.create_tick_handler(function()
     end
     if vehicle ~= active_vehicle then
         active_vehicle, selected_gear, max_gear, shift_deadline = vehicle, nil, nil, nil
+        drive_sample = nil
         reset_limiter()
     end
     if vehicle == 0 then
@@ -634,17 +658,20 @@ util.create_tick_handler(function()
     end
 
     local speed = ENTITY.GET_ENTITY_SPEED(vehicle)
-    local forward_speed = ENTITY.GET_ENTITY_SPEED_VECTOR(vehicle, true).y
+    local velocity = ENTITY.GET_ENTITY_SPEED_VECTOR(vehicle, true)
+    local forward_speed = velocity.y
     local current = entities.get_current_gear(pointer)
     local rpm = entities.get_rpm(pointer)
     local engine = engines[vehicle]
     local stalled = engine and engine.pointer == pointer and engine.fault == "stalled"
-    local limiter_active, cutting = false, false
+    local limiter_active, cutting, overrev, heat_load = false, false, false, 0
     if mode == MANUAL and not stalled then
+        local sliding, recovering_from_impact = sample_road_load(vehicle, speed, velocity, now)
         max_gear = max_gear or drive_gear_count(vehicle)
         local handbrake_launch = speed < LAUNCH_MAX_SPEED and forward_speed > -0.5
             and control_held(HANDBRAKE)
-        local holding_gear = max_gear > 0 and current >= 1 and forward_speed >= 0.5
+        local holding_gear = max_gear > 0 and current >= 1
+            and (forward_speed >= 0.5 or (sliding and math.abs(velocity.x) >= LAUNCH_MAX_SPEED))
         if holding_gear then
             selected_gear = selected_gear or math.min(current, max_gear)
             if shift_deadline then
@@ -667,14 +694,28 @@ util.create_tick_handler(function()
         end
 
         -- The limiter also runs at a standstill, independently of gear control.
-        if not shift_deadline and (holding_gear or handbrake_launch) then
+        if not shift_deadline and not recovering_from_impact and (holding_gear or handbrake_launch) then
             limiter_active, cutting = apply_limiter(vehicle, pointer, rpm, speed, current, now, handbrake_launch)
         else
             reset_limiter()
         end
+
+        if not sliding and not recovering_from_impact and not ENTITY.IS_ENTITY_IN_AIR(vehicle) then
+            -- Road speed can mechanically overrev a short first gear even with the pedal up.
+            local too_fast_in_first = current == 1 and forward_speed >= FIRST_GEAR_OVERSPEED
+            local driven_past_redline = forward_speed >= 10 and rpm >= 1 and not limiter_active
+            overrev = holding_gear and not shift_deadline and (too_fast_in_first or driven_past_redline)
+            if overrev then
+                heat_load = 1.55
+            elseif limiter_active then
+                heat_load = 1
+            end
+        end
+    else
+        drive_sample = nil
     end
 
-    engine = update_engine(vehicle, pointer, speed, limiter_active, now)
+    engine = update_engine(vehicle, pointer, speed, heat_load, now)
     maintain_engines(vehicle, now)
     local warning
     if engine and engine.fault == "stalled" then
@@ -686,6 +727,8 @@ util.create_tick_handler(function()
             warning = "OVERHEATING"
         elseif engine and engine.fault == "limp" then
             warning = "LIMP MODE"
+        elseif overrev then
+            warning = "SHIFT UP"
         elseif engine and engine.heat >= HOT then
             warning = "ENGINE HOT"
         end
