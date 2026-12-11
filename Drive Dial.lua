@@ -35,45 +35,194 @@ local IMPACT_RECOVERY_MS = 1600
 local ROADSIDE_REPAIR_MS, LIMP_HEALTH, REPAIR_RANGE = 3500, 550, 3.75
 local MENU_REPAIR_HEALTH = 850
 local FUEL_CAPACITY, FUEL_PRICE = 55, 4
-local PUMP_RANGE, VEHICLE_PUMP_RANGE, REFUEL_INTERVAL_MS = 3.0, 6.0, 500
+local PUMP_RANGE, VEHICLE_PUMP_RANGE, REFUEL_INTERVAL_MS = 3.75, 7.5, 500
 local PUMP_MODELS = {
     -2007231801, 1339433404, 1694452750, 1933174915, -462817101, -469694731, -164877493,
 }
--- Stock station centers, cross-checked against ox_fuel and LegacyFuel map data.
+-- Stock station and pump coordinates from the ox_fuel map data.
 local GAS_STATIONS = {
-    {-71.28, -1761.16, 29.48},
-    {264.74, -1260.98, 29.18},
-    {1208.66, -1402.64, 35.22},
-    {818.83, -1029.89, 26.17},
-    {1181.27, -329.57, 69.18},
-    {621.07, 269.52, 103.04},
-    {-1437.58, -276.38, 46.21},
-    {-2096.6, -318.15, 13.02},
-    {-1799.03, 803.11, 138.4},
-    {-524.84, -1211.02, 18.18},
-    {2581.56, 361.65, 108.46},
-    {-319.84, -1471.77, 30.55},
-    {175.31, -1561.73, 29.26},
-    {-723.72, -935.51, 19.21},
-    {-2555.31, 2334.01, 33.06},
-    {49.69, 2778.33, 57.88},
-    {264.15, 2607.05, 44.95},
-    {1207.56, 2660.2, 37.81},
-    {2538.0, 2593.83, 37.94},
-    {2680.01, 3265.0, 55.24},
-    {2005.07, 3774.33, 32.18},
-    {1688.42, 4930.85, 42.08},
-    {1039.34, 2671.78, 39.55},
-    {1785.58, 3330.47, 41.38},
-    {1702.79, 6416.86, 33.64},
-    {179.94, 6602.6, 31.85},
-    {-93.98, 6420.1, 31.48},
+    {center = {-71.28, -1761.16, 29.48}, pumps = {
+        {-63.61, -1767.94, 28.26},
+        {-61.03, -1760.85, 28.30},
+        {-69.45, -1758.02, 28.54},
+        {-72.03, -1765.11, 28.53},
+        {-80.17, -1762.14, 28.80},
+        {-77.59, -1755.06, 28.81},
+    }},
+    {center = {264.74, -1260.98, 29.18}, pumps = {
+        {256.43, -1253.46, 28.29},
+        {256.43, -1261.30, 28.29},
+        {256.43, -1268.64, 28.29},
+        {265.06, -1268.64, 28.29},
+        {265.06, -1261.30, 28.29},
+        {265.06, -1253.46, 28.29},
+        {273.84, -1253.46, 28.29},
+        {273.84, -1261.30, 28.29},
+        {273.84, -1268.64, 28.29},
+    }},
+    {center = {1208.66, -1402.64, 35.22}, pumps = {
+        {1212.94, -1404.03, 34.38},
+        {1210.06, -1406.90, 34.38},
+        {1204.20, -1401.03, 34.38},
+        {1207.07, -1398.16, 34.38},
+    }},
+    {center = {818.83, -1029.89, 26.17}, pumps = {
+        {810.70, -1026.25, 25.44},
+        {810.70, -1030.94, 25.44},
+        {818.99, -1030.94, 25.44},
+        {818.99, -1026.25, 25.44},
+        {827.29, -1026.25, 25.64},
+        {827.29, -1030.94, 25.64},
+    }},
+    {center = {1181.27, -329.57, 69.18}, pumps = {
+        {1186.39, -338.23, 68.36},
+        {1178.96, -339.54, 68.37},
+        {1177.46, -331.01, 68.32},
+        {1184.89, -329.70, 68.31},
+        {1183.13, -321.00, 68.35},
+        {1175.70, -322.31, 68.36},
+    }},
+    {center = {621.07, 269.52, 103.04}, pumps = {
+        {612.42, 273.96, 102.27},
+        {612.43, 263.84, 102.27},
+        {620.99, 263.84, 102.27},
+        {620.99, 273.97, 102.27},
+        {629.63, 273.97, 102.27},
+        {629.63, 263.84, 102.27},
+    }},
+    {center = {-1437.58, -276.38, 46.21}, pumps = {
+        {-1429.08, -279.15, 45.40},
+        {-1438.07, -268.70, 45.40},
+        {-1444.50, -274.23, 45.40},
+        {-1435.51, -284.69, 45.40},
+    }},
+    {center = {-2096.6, -318.15, 13.02}, pumps = {
+        {-2088.76, -327.40, 12.16},
+        {-2088.09, -321.04, 12.16},
+        {-2087.22, -312.82, 12.16},
+        {-2096.10, -311.91, 12.16},
+        {-2096.81, -320.12, 12.16},
+        {-2097.48, -326.48, 12.16},
+        {-2106.07, -325.58, 12.16},
+        {-2105.40, -319.22, 12.16},
+        {-2104.54, -311.02, 12.16},
+    }},
+    {center = {-1799.03, 803.11, 138.4}, pumps = {
+        {-1795.93, 811.96, 137.69},
+        {-1790.84, 806.40, 137.70},
+        {-1797.22, 800.55, 137.65},
+        {-1802.32, 806.11, 137.65},
+        {-1808.72, 799.95, 137.69},
+        {-1803.62, 794.39, 137.69},
+    }},
+    {center = {-524.84, -1211.02, 18.18}, pumps = {
+        {-522.23, -1217.42, 17.33},
+        {-524.93, -1216.15, 17.33},
+        {-529.52, -1213.96, 17.33},
+        {-532.29, -1212.72, 17.33},
+        {-528.58, -1204.80, 17.33},
+        {-525.81, -1206.04, 17.33},
+        {-521.22, -1208.23, 17.33},
+        {-518.53, -1209.50, 17.33},
+    }},
+    {center = {2581.56, 361.65, 108.46}, pumps = {
+        {2588.41, 358.56, 107.65},
+        {2588.65, 364.06, 107.65},
+        {2581.17, 364.38, 107.65},
+        {2580.93, 358.89, 107.65},
+        {2573.54, 359.21, 107.65},
+        {2573.78, 364.71, 107.65},
+    }},
+    {center = {-319.84, -1471.77, 30.55}, pumps = {
+        {-329.82, -1471.64, 29.73},
+        {-324.75, -1480.41, 29.73},
+        {-317.26, -1476.09, 29.73},
+        {-322.33, -1467.32, 29.72},
+        {-314.92, -1463.04, 29.73},
+        {-309.85, -1471.80, 29.72},
+    }},
+    {center = {175.31, -1561.73, 29.26}, pumps = {
+        {181.81, -1561.97, 28.33},
+        {174.98, -1568.44, 28.33},
+        {169.30, -1562.27, 28.33},
+        {176.02, -1555.91, 28.33},
+    }},
+    {center = {-723.72, -935.51, 19.21}, pumps = {
+        {-732.65, -932.52, 18.21},
+        {-732.65, -939.32, 18.21},
+        {-724.01, -939.32, 18.21},
+        {-724.01, -932.52, 18.21},
+        {-715.44, -932.52, 18.21},
+        {-715.44, -939.32, 18.21},
+    }},
+    {center = {-2555.31, 2334.01, 33.06}, pumps = {
+        {-2551.40, 2327.12, 32.25},
+        {-2558.02, 2326.70, 32.26},
+        {-2558.48, 2334.13, 32.26},
+        {-2552.61, 2334.47, 32.25},
+        {-2552.40, 2341.89, 32.22},
+        {-2558.77, 2341.49, 32.23},
+    }},
+    {center = {49.69, 2778.33, 57.88}, pumps = {
+        {50.31, 2778.53, 57.04},
+        {48.91, 2779.59, 57.04},
+    }},
+    {center = {264.15, 2607.05, 44.95}, pumps = {
+        {264.98, 2607.18, 43.98},
+        {263.08, 2606.79, 43.98},
+    }},
+    {center = {1207.56, 2660.2, 37.81}, pumps = {
+        {1208.51, 2659.43, 36.90},
+        {1209.58, 2658.35, 36.90},
+        {1205.90, 2662.05, 36.90},
+    }},
+    {center = {2538.0, 2593.83, 37.94}, pumps = {
+        {2539.79, 2594.81, 36.96},
+    }},
+    {center = {2680.01, 3265.0, 55.24}, pumps = {
+        {2680.90, 3266.41, 54.39},
+        {2678.51, 3262.34, 54.39},
+    }},
+    {center = {2005.07, 3774.33, 32.18}, pumps = {
+        {2009.25, 3776.77, 31.40},
+        {2006.21, 3774.96, 31.40},
+        {2003.91, 3773.48, 31.40},
+        {2001.55, 3772.20, 31.40},
+    }},
+    {center = {1688.42, 4930.85, 42.08}, pumps = {
+        {1684.59, 4931.66, 41.23},
+        {1690.09, 4927.80, 41.23},
+    }},
+    {center = {1039.34, 2671.78, 39.55}, pumps = {
+        {1043.22, 2674.45, 38.70},
+        {1035.44, 2674.44, 38.70},
+        {1035.44, 2667.90, 38.70},
+        {1043.22, 2667.91, 38.70},
+    }},
+    {center = {1785.58, 3330.47, 41.38}, pumps = {
+        {1785.03, 3331.48, 40.34},
+        {1786.08, 3329.85, 40.41},
+    }},
+    {center = {1702.79, 6416.86, 33.64}, pumps = {
+        {1697.76, 6418.34, 31.76},
+        {1701.72, 6416.48, 31.76},
+        {1705.74, 6414.60, 31.76},
+    }},
+    {center = {179.94, 6602.6, 31.85}, pumps = {
+        {186.97, 6606.22, 31.06},
+        {179.67, 6604.93, 31.06},
+        {172.33, 6603.64, 31.06},
+    }},
+    {center = {-93.98, 6420.1, 31.48}, pumps = {
+        {-97.06, 6416.77, 30.64},
+        {-91.29, 6422.54, 30.64},
+    }},
 }
 local GAS_BLIP_SPRITE = 361
 local CASH_STAT = {
-    [util.joaat("player_zero")] = util.joaat("SP0_TOTAL_CASH"),
-    [util.joaat("player_one")] = util.joaat("SP1_TOTAL_CASH"),
-    [util.joaat("player_two")] = util.joaat("SP2_TOTAL_CASH"),
+    [util.joaat("player_zero") & 0xFFFFFFFF] = util.joaat("SP0_TOTAL_CASH"),
+    [util.joaat("player_one") & 0xFFFFFFFF] = util.joaat("SP1_TOTAL_CASH"),
+    [util.joaat("player_two") & 0xFFFFFFFF] = util.joaat("SP2_TOTAL_CASH"),
 }
 local WORKSHOPS = {
     {x = -337, y = -136, z = 39}, {x = 731, y = -1088, z = 22},
@@ -93,7 +242,7 @@ local gas_blips
 local pump_scan_at, nearby_pump, next_fill_at = 0, 0, nil
 local cash_buffer, fill_error
 local drive_effect
-local last_fuel_sample
+local last_fuel_sample, last_driven_for_fuel = nil, 0
 local drive_sample
 local repair_vehicle, repair_started = 0, nil
 local rpm_offset, checked_rpm_offset, warned_rpm_offset
@@ -131,7 +280,8 @@ local function update_station_blips(show)
         gas_blips = nil
     elseif show and not gas_blips then
         gas_blips = {}
-        for _, coords in ipairs(GAS_STATIONS) do
+        for _, station in ipairs(GAS_STATIONS) do
+            local coords = station.center
             local blip = HUD.ADD_BLIP_FOR_COORD(coords[1], coords[2], coords[3])
             if blip ~= 0 then
                 HUD.SET_BLIP_SPRITE(blip, GAS_BLIP_SPRITE)
@@ -457,9 +607,18 @@ local function update_fuel(vehicle, pointer, rpm, now)
         return nil
     end
     local tank = get_tank(vehicle, pointer)
+    last_driven_for_fuel = vehicle
     local elapsed = last_fuel_sample and math.min((now - last_fuel_sample) / 1000, 0.1) or 0
     last_fuel_sample = now
     local running = VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle)
+    if tank.restart_after_fill then
+        tank.restart_after_fill = nil
+        local engine = engines[vehicle]
+        if not running and not (engine and engine.pointer == pointer and engine.fault == "stalled") then
+            VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, true, true, false)
+            running = VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle)
+        end
+    end
 
     if running then
         local throttle = math.max(0, PAD.GET_CONTROL_NORMAL(0, ACCELERATE))
@@ -474,27 +633,30 @@ local function update_fuel(vehicle, pointer, rpm, now)
         VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, false, true, false)
         if not tank.starved then
             tank.starved = true
-            util.toast("Out of fuel. Park next to a gas pump and hold E beside it to refill.")
+            util.toast("Out of fuel. Use Refuel at pump beside a gas pump.")
         end
     end
     return tank
 end
 
-local function show_help(message)
-    HUD.BEGIN_TEXT_COMMAND_DISPLAY_HELP("STRING")
-    HUD.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(message)
-    HUD.END_TEXT_COMMAND_DISPLAY_HELP(0, false, false, -1)
+local function show_fuel_prompt(message)
+    directx.draw_text(0.34, 0.80, message, 0, 0.72, white, false)
 end
 
-local function find_pump(position, car_position, now)
+local function usable_pump(pump)
+    return pump ~= 0 and ENTITY.DOES_ENTITY_EXIST(pump)
+        and not ENTITY.IS_ENTITY_DEAD(pump, false) and not FIRE.IS_ENTITY_ON_FIRE(pump)
+end
+
+local function find_pump(position, car_position, now, search_range)
     if now >= pump_scan_at then
         pump_scan_at = now + 350
         nearby_pump = 0
-        local closest = PUMP_RANGE^2
+        local closest = search_range^2
         for _, model in ipairs(PUMP_MODELS) do
             local pump = OBJECT.GET_CLOSEST_OBJECT_OF_TYPE(position.x, position.y, position.z,
-                PUMP_RANGE, model, false, false, false)
-            if pump ~= 0 and not ENTITY.IS_ENTITY_DEAD(pump, false) and not FIRE.IS_ENTITY_ON_FIRE(pump) then
+                search_range, model, false, false, false)
+            if usable_pump(pump) then
                 local candidate = ENTITY.GET_ENTITY_COORDS(pump, false)
                 local distance = distance_squared(position, candidate)
                 if distance <= closest and distance_squared(car_position, candidate) <= VEHICLE_PUMP_RANGE^2 then
@@ -503,74 +665,167 @@ local function find_pump(position, car_position, now)
             end
         end
     end
-    if nearby_pump ~= 0 and ENTITY.DOES_ENTITY_EXIST(nearby_pump)
-        and not ENTITY.IS_ENTITY_DEAD(nearby_pump, false) and not FIRE.IS_ENTITY_ON_FIRE(nearby_pump) then
-        local pump_position = ENTITY.GET_ENTITY_COORDS(nearby_pump, false)
-        if distance_squared(position, pump_position) <= PUMP_RANGE^2 then
-            return pump_position
+    if usable_pump(nearby_pump) then
+        local candidate = ENTITY.GET_ENTITY_COORDS(nearby_pump, false)
+        if distance_squared(position, candidate) <= search_range^2
+            and distance_squared(car_position, candidate) <= VEHICLE_PUMP_RANGE^2 then
+            return true
         end
     end
-    return nil
+
+    -- Some map-prop searches don't return the built-in pump, even while it is visible.
+    for _, station in ipairs(GAS_STATIONS) do
+        local center = station.center
+        if math.abs(center[1] - position.x) <= 35 and math.abs(center[2] - position.y) <= 35
+            and math.abs(center[3] - position.z) <= 8 then
+            for _, coords in ipairs(station.pumps) do
+                local pump = {x = coords[1], y = coords[2], z = coords[3]}
+                if distance_squared(position, pump) <= search_range^2
+                    and distance_squared(car_position, pump) <= VEHICLE_PUMP_RANGE^2 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
 end
 
-local function buy_fuel(stat, tank)
+local function read_cash(stat)
     cash_buffer = cash_buffer or memory.alloc(4)
-    local liters = math.min(1, FUEL_CAPACITY - tank.liters)
-    local cost = math.ceil(liters * FUEL_PRICE)
-    if not STATS.STAT_GET_INT(stat, cash_buffer, -1) then
-        return "Couldn't read Story Mode cash."
-    end
-    local money = memory.read_int(cash_buffer)
-    if money < cost then
-        return "Not enough cash for fuel."
-    end
-    if not STATS.STAT_SET_INT(stat, money - cost, false) then
-        return "Couldn't charge for fuel."
-    end
-    tank.liters = tank.liters + liters
-    tank.starved = nil
-    return nil
+    -- Read the value actually written by the Story Mode native.
+    memory.write_int(cash_buffer, -1)
+    STATS.STAT_GET_INT(stat, cash_buffer, -1)
+    local cash = memory.read_int(cash_buffer)
+    return cash >= 0 and cash or nil
 end
 
-local function refuel_near_pump(now)
-    if not fuel_enabled or menu.is_open() then
-        next_fill_at = nil
-        return false
+local function buy_fuel(stat, tank, limit)
+    local money = read_cash(stat)
+    if not money then
+        return false, "Couldn't read this character's Story Mode cash."
     end
+    if money == 0 then
+        return false, "Not enough cash for fuel."
+    end
+
+    local liters = math.min(limit, FUEL_CAPACITY - tank.liters, money / FUEL_PRICE)
+    local cost = math.min(money, math.ceil(liters * FUEL_PRICE))
+    local balance = money - cost
+    local accepted = STATS.STAT_SET_INT(stat, balance, true)
+    local actual_balance = read_cash(stat)
+    if actual_balance ~= balance and not (actual_balance == nil and accepted) then
+        return false, "GTA didn't deduct the payment. No fuel added."
+    end
+
+    tank.liters = math.min(FUEL_CAPACITY, tank.liters + liters)
+    if tank.starved then
+        tank.starved = nil
+        tank.restart_after_fill = true
+    end
+    return true, ("Added %.1f L for $%d. Tank: %.1f / %d L."):format(
+        liters, cost, tank.liters, FUEL_CAPACITY)
+end
+
+local function refuel_target(now, use_menu)
+    if not fuel_enabled then
+        return nil, "Enable Drive Dial > Fuel system first."
+    end
+
     local ped = PLAYER.PLAYER_PED_ID()
-    local vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, true)
+    local seated = PED.GET_VEHICLE_PED_IS_IN(ped, false)
+    if not use_menu and seated ~= 0 then
+        return nil
+    end
+    local vehicle
+    if seated ~= 0 then
+        if VEHICLE.GET_PED_IN_VEHICLE_SEAT(seated, -1, false) ~= ped then
+            return nil, "Use the driver's seat or stand by the pump."
+        end
+        vehicle = seated
+    else
+        vehicle = last_driven_for_fuel
+        if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle)
+            or not tanks[vehicle] or entities.handle_to_pointer(vehicle) ~= tanks[vehicle].pointer then
+            vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, true)
+        end
+    end
+
+    if vehicle == 0 or not ENTITY.DOES_ENTITY_EXIST(vehicle) then
+        return nil, "Drive the car first so Drive Dial can track its tank."
+    end
+    local pointer = entities.handle_to_pointer(vehicle)
     local tank = tanks[vehicle]
-    if not tank or tank.liters >= FUEL_CAPACITY or PED.GET_VEHICLE_PED_IS_IN(ped, false) ~= 0
-        or not ENTITY.DOES_ENTITY_EXIST(vehicle) or entities.handle_to_pointer(vehicle) ~= tank.pointer
-        or ENTITY.GET_ENTITY_SPEED(vehicle) >= 0.75 or FIRE.IS_ENTITY_ON_FIRE(vehicle)
-        or VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle) <= 0
-        or VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) ~= 0 then
-        next_fill_at = nil
-        return false
+    if pointer == 0 or (seated == 0 and (not tank or tank.pointer ~= pointer)) then
+        return nil, "Drive the car first so Drive Dial can track its tank."
+    end
+    if ENTITY.GET_ENTITY_SPEED(vehicle) >= 0.75 then
+        return nil, "Stop the car before refueling."
+    end
+    if FIRE.IS_ENTITY_ON_FIRE(vehicle) or VEHICLE.GET_VEHICLE_BODY_HEALTH(vehicle) <= 0 then
+        return nil, "This car is too damaged to refuel."
+    end
+    local driver = VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false)
+    if driver ~= 0 and driver ~= ped then
+        return nil, "Get the other driver out before refueling this car."
     end
 
     local car_position = ENTITY.GET_ENTITY_COORDS(vehicle, false)
-    local pump = find_pump(ENTITY.GET_ENTITY_COORDS(ped, false), car_position, now)
-    if not pump or distance_squared(pump, car_position) > VEHICLE_PUMP_RANGE^2 then
-        next_fill_at = nil
+    local position = seated ~= 0 and car_position or ENTITY.GET_ENTITY_COORDS(ped, false)
+    local search_range = seated ~= 0 and VEHICLE_PUMP_RANGE or PUMP_RANGE
+    if not find_pump(position, car_position, now, search_range) then
+        return nil, "Park right beside a pump and stay near the car."
+    end
+    tank = get_tank(vehicle, pointer)
+    if tank.liters >= FUEL_CAPACITY then
+        return nil, "The tank is already full."
+    end
+    return tank, nil, CASH_STAT[ENTITY.GET_ENTITY_MODEL(ped) & 0xFFFFFFFF]
+end
+
+local function refuel_near_pump(now)
+    if menu.is_open() then
+        next_fill_at, fill_error = nil, nil
         return false
     end
-
-    local stat = CASH_STAT[ENTITY.GET_ENTITY_MODEL(ped)]
+    local tank, _, stat = refuel_target(now, false)
+    if not tank then
+        next_fill_at, fill_error = nil, nil
+        return false
+    end
     if not stat then
-        show_help("Switch to Michael, Franklin, or Trevor to pay for fuel.")
+        show_fuel_prompt("Switch to Michael, Franklin, or Trevor to pay for fuel.")
         return true
     end
     if not util.is_key_down(REPAIR_KEY) then
         next_fill_at, fill_error = nil, nil
     elseif not next_fill_at or now >= next_fill_at then
         next_fill_at = now + REFUEL_INTERVAL_MS
-        fill_error = buy_fuel(stat, tank)
+        local success, message = buy_fuel(stat, tank, 1)
+        fill_error = not success and message or nil
+        if tank.liters >= FUEL_CAPACITY then
+            util.toast(message)
+        end
     end
-    show_help(fill_error or ("Hold E to refuel  |  $%d/L  |  %.1f / %d L"):format(
+    show_fuel_prompt(fill_error or ("Hold E to refuel  |  $%d/L  |  %.1f / %d L"):format(
         FUEL_PRICE, tank.liters, FUEL_CAPACITY))
     return true
 end
+
+menu.action(root, "Refuel at pump", {"drivedialrefuel"}, "Buy fuel for your stopped car beside a gas pump.", function()
+    if not story_mode() then
+        return
+    end
+    pump_scan_at = 0
+    local tank, reason, stat = refuel_target(util.current_time_millis(), true)
+    if not tank then
+        util.toast(reason)
+    elseif not stat then
+        util.toast("Switch to Michael, Franklin, or Trevor to pay for fuel.")
+    else
+        local _, message = buy_fuel(stat, tank, FUEL_CAPACITY)
+        util.toast(message)
+    end
+end)
 
 local function stop_smoke(state)
     if state.smoke then
@@ -1006,6 +1261,7 @@ util.create_tick_handler(function()
         active_vehicle, selected_gear, max_gear, shift_deadline = 0, nil, nil, nil
         exit_vehicle, exit_until, exit_task_at = 0, 0, nil
         drive_sample, drive_effect, last_fuel_sample = nil, nil, nil
+        last_driven_for_fuel = 0
         nearby_pump, pump_scan_at, next_fill_at = 0, 0, nil
         clear_repair()
         reset_limiter()

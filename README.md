@@ -48,11 +48,14 @@ and high RPM use more, and a damaged tank can leak. Under the same driving
 conditions, Sport burns 20% more than Auto, Sport+ 40% more, Track 65% more,
 and Manual 90% more. An empty tank shuts off the engine.
 
-Look for **Gas Station** fuel icons on the main map. Drive Dial marks 27 stock
-stations. Park beside a pump, get out, and hold **E** while standing at it. Fuel costs **$4 per liter**, paid from Michael's, Franklin's, or
-Trevor's Story Mode cash. Stop holding **E** to stop filling. The **Fuel system**
-toggle disables this simulation. **Gas station markers** hides the map icons.
-Fuel levels last for the current script session.
+Look for **Gas Station** fuel icons on the main map. Park beside a pump and
+choose **Drive Dial → Refuel at pump** while stopped in the driver's seat or
+standing beside the pump. That action buys as much as you can afford up to a
+full tank. To buy fuel gradually, get out and hold **E** beside the pump.
+
+Fuel costs **$4 per liter** from Michael's, Franklin's, or Trevor's Story Mode
+cash. The **Fuel system** toggle disables the simulation, and **Gas station
+markers** hides the map icons. Fuel levels last for the current script session.
 
 ## Overheating and repair
 
