@@ -3,32 +3,40 @@ util.require_natives(1681379138)
 
 local modes = {
     {name = "AUTO", accent = {r = 0.25, g = 0.86, b = 0.92, a = 1}},
-    {name = "SPORT", torque = 1.15, accent = {r = 1, g = 0.65, b = 0.30, a = 1}},
-    {name = "SPORT+", torque = 1.25, accent = {r = 1, g = 0.46, b = 0.25, a = 1}},
-    {name = "TRACK", torque = 1.35, accent = {r = 0.96, g = 0.32, b = 0.44, a = 1}},
-    {name = "MANUAL", accent = {r = 0.48, g = 0.94, b = 0.62, a = 1}},
+    {name = "SPORT", torque = 1.22, assist = 0.35, accent = {r = 1, g = 0.65, b = 0.30, a = 1}},
+    {name = "SPORT+", torque = 1.38, assist = 0.65, accent = {r = 1, g = 0.46, b = 0.25, a = 1}},
+    {name = "TRACK", torque = 1.52, assist = 0.95, accent = {r = 0.96, g = 0.32, b = 0.44, a = 1}},
+    {name = "MANUAL", torque = 1.65, assist = 1.15, accent = {r = 0.48, g = 0.94, b = 0.62, a = 1}},
 }
 local AUTO, MANUAL = 1, 5
 local MOUSE_4, MOUSE_5 = 0x05, 0x06
 local PAGE_UP, PAGE_DOWN = 0x21, 0x22
-local ACCELERATE, EXIT_VEHICLE, HANDBRAKE = 71, 75, 76
+local ACCELERATE, BRAKE, EXIT_VEHICLE, HANDBRAKE = 71, 72, 75, 76
+local REPAIR_KEY, HOOD = 0x45, 4
 local EXIT_GRACE_MS = 2500
 local LIMIT_RPM, REARM_RPM = 0.92, 0.78
 local CUT_MS, PULSE_MS = 75, 180
 local LAUNCH_HOLD_MS, LAUNCH_MAX_SPEED = 450, 2.5
 local SHIFT_TIMEOUT_MS = 850
-local DAMAGE_AFTER_MS, FAILURE_AFTER_MS = 4000, 12000
-local DAMAGE_PER_SECOND = 160
+local HOT, SMOKING, SHUTDOWN = 0.45, 0.58, 1.0
+local ROADSIDE_REPAIR_MS, LIMP_HEALTH = 3500, 550
+local WORKSHOPS = {
+    {x = -337, y = -136, z = 39}, {x = 731, y = -1088, z = 22},
+    {x = -1155, y = -2007, z = 13}, {x = 1174, y = 2648, z = 38},
+    {x = 110, y = 6626, z = 32},
+}
 local CAN_SHIFT = type(entities.set_next_gear) == "function"
 local mode, show_hud, use_mph = AUTO, true, true
 local active_vehicle, selected_gear, max_gear = 0, nil, nil
 local damage_enabled = true
 local shift_deadline
 local exit_vehicle, exit_until = 0, 0
-local limit_since, limit_peak, launch_since, damage_tick
+local limit_since, limit_peak, launch_since
+local engines = {}
+local repair_vehicle, repair_started = 0, nil
 local rpm_offset, checked_rpm_offset, warned_rpm_offset
 local held = {}
-for _, key in ipairs({MOUSE_5, MOUSE_4, PAGE_UP, PAGE_DOWN}) do
+for _, key in ipairs({MOUSE_5, MOUSE_4, PAGE_UP, PAGE_DOWN, REPAIR_KEY}) do
     held[key] = util.is_key_down(key)
 end
 
@@ -39,8 +47,12 @@ local function pressed(key)
     return edge
 end
 
+local function control_held(control)
+    return PAD.IS_CONTROL_PRESSED(0, control) or PAD.IS_DISABLED_CONTROL_PRESSED(0, control)
+end
+
 local function reset_limiter()
-    limit_since, limit_peak, launch_since, damage_tick = nil, nil, nil, nil
+    limit_since, limit_peak, launch_since = nil, nil, nil
 end
 
 local function story_mode()
@@ -65,7 +77,7 @@ local function driver_vehicle()
         exit_vehicle, exit_until = 0, 0
     end
     local now = util.current_time_millis()
-    if PAD.IS_CONTROL_PRESSED(0, EXIT_VEHICLE) or PAD.IS_DISABLED_CONTROL_PRESSED(0, EXIT_VEHICLE) then
+    if control_held(EXIT_VEHICLE) then
         exit_vehicle, exit_until = vehicle, now + EXIT_GRACE_MS
         return 0
     end
@@ -108,7 +120,8 @@ local function shift(delta)
     end
 
     local vehicle = driver_vehicle()
-    if vehicle == 0 or vehicle ~= active_vehicle or not max_gear or max_gear < 1 then
+    if vehicle == 0 or vehicle ~= active_vehicle or not max_gear or max_gear < 1
+        or (engines[vehicle] and engines[vehicle].fault == "stalled") then
         return
     end
 
@@ -132,7 +145,7 @@ menu.action(root, "Next drive mode", {"drivedialmode"}, "Cycle drive modes forwa
 menu.action(root, "Previous drive mode", {"drivedialprev"}, "Cycle drive modes backward. Default: Page Down.", function() cycle_mode(-1) end)
 menu.action(root, "Upshift", {"drivedialup"}, "Shift up one gear in Manual. Default: Mouse 5.", function() shift(1) end)
 menu.action(root, "Downshift", {"drivedialdown"}, "Shift down one gear in Manual. Default: Mouse 4.", function() shift(-1) end)
-menu.toggle(root, "Redline engine damage", {}, "Sustained redlining damages the engine in Manual.", function(value)
+menu.toggle(root, "Redline engine damage", {}, "Sustained redlining builds heat and can stall the engine.", function(value)
     damage_enabled = value
     reset_limiter()
 end, true)
@@ -155,7 +168,7 @@ local function polar(fraction, radius)
     return math.cos(angle) * radius, math.sin(angle) * radius
 end
 
-local function draw_dial(speed, gear, rpm, limiter_active, cutting)
+local function draw_dial(speed, gear, rpm, limiter_active, cutting, warning)
     local width, height = directx.get_client_size()
     if width <= 0 or height <= 0 then
         return
@@ -212,8 +225,8 @@ local function draw_dial(speed, gear, rpm, limiter_active, cutting)
     label(0.032, -0.011, use_mph and "MPH" or "KM/H", 0.43, muted)
     local conversion = use_mph and 2.236936 or 3.6
     label(-0.012, 0.024, ("%03d"):format(math.floor(speed * conversion + 0.5)), 1.70, white)
-    label(-0.012, 0.096, limiter_active and "REV LIMIT" or profile.name, 0.49,
-        limiter_active and redline or profile.accent)
+    label(-0.012, 0.096, warning or (limiter_active and "REV LIMIT") or profile.name, 0.49,
+        (warning or limiter_active) and redline or profile.accent)
 end
 
 local function cap_engine_rpm(pointer, rpm, ceiling)
@@ -273,9 +286,6 @@ local function apply_limiter(vehicle, pointer, rpm, now, handbrake_launch)
             reset_limiter()
         else
             cutting = phase < CUT_MS
-            if cutting then
-                VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
-            end
             -- The accelerator stays down so GTA keeps playing the car's loaded engine sound.
             -- Lower the RPM on each cut, then let the pitch climb during recovery.
             local recovery = math.max(0, (phase - CUT_MS) / (PULSE_MS - CUT_MS))
@@ -284,28 +294,232 @@ local function apply_limiter(vehicle, pointer, rpm, now, handbrake_launch)
         end
     end
 
-    if damage_enabled and limit_since and now - limit_since >= DAMAGE_AFTER_MS then
-        local elapsed = math.min(now - (damage_tick or now), 100)
+    return limit_since ~= nil, cutting
+end
+
+local function distance_squared(a, b)
+    return (a.x - b.x)^2 + (a.y - b.y)^2 + (a.z - b.z)^2
+end
+
+local function stop_smoke(state)
+    if state.smoke then
+        GRAPHICS.STOP_PARTICLE_FX_LOOPED(state.smoke, false)
+        state.smoke = nil
+    end
+end
+
+local function update_smoke(vehicle, state)
+    if state.heat < SMOKING then
+        stop_smoke(state)
+    elseif not state.smoke then
+        if not STREAMING.HAS_NAMED_PTFX_ASSET_LOADED("core") then
+            STREAMING.REQUEST_NAMED_PTFX_ASSET("core")
+            return
+        end
+
+        local bone = ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(vehicle, "engine")
+        if bone == -1 then
+            bone = ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(vehicle, "bonnet")
+        end
+        GRAPHICS.USE_PARTICLE_FX_ASSET("core")
+        local effect
+        if bone == -1 then
+            effect = GRAPHICS.START_PARTICLE_FX_LOOPED_ON_ENTITY(
+                "ent_amb_smoke_general", vehicle, 0, 1.15, 0.5, 0, 0, 0, 0.45, false, false, false)
+        else
+            effect = GRAPHICS.START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE(
+                "ent_amb_smoke_general", vehicle, 0, 0, 0.15, 0, 0, 0, bone, 0.45, false, false, false)
+        end
+        if effect ~= 0 then
+            state.smoke = effect
+        end
+    end
+end
+
+local function update_engine(vehicle, pointer, speed, limiting, now)
+    local state = engines[vehicle]
+    if state and state.pointer ~= pointer then
+        stop_smoke(state)
+        engines[vehicle], state = nil, nil
+    end
+    local heating = damage_enabled and limiting
+    if not state then
+        if not heating then
+            return nil
+        end
+        state = {pointer = pointer, heat = 0, updated = now}
+        engines[vehicle] = state
+    end
+
+    local elapsed = math.min((now - state.updated) / 1000, 0.1)
+    state.updated = now
+    local running = VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle)
+    if heating and running then
+        -- Airflow slows the temperature rise. A stationary burnout heats up faster.
+        state.heat = math.min(1, state.heat + (0.135 - math.min(speed, 35) * 0.0014) * elapsed)
+    else
+        state.heat = math.max(0, state.heat - (0.043 + math.min(speed, 40) * 0.0015) * elapsed)
+    end
+
+    if state.heat >= SMOKING and heating and running then
         local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
-        if health > 0 then
-            if now - limit_since >= FAILURE_AFTER_MS or health <= 100 then
-                -- Reset first so a failed engine can't trigger another explosion next frame.
-                reset_limiter()
-                VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, 0)
-                VEHICLE.EXPLODE_VEHICLE(vehicle, true, false)
-            else
-                VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, math.max(100,
-                    health - DAMAGE_PER_SECOND * elapsed / 1000))
+        if health > LIMP_HEALTH then
+            VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, math.max(LIMP_HEALTH, health - 120 * elapsed))
+        end
+    end
+    if state.heat >= SHUTDOWN and state.fault ~= "stalled" then
+        state.fault = "stalled"
+        VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, false, true, true)
+        util.toast("Engine shut down from overheating. Stop safely and check under the hood.")
+    elseif state.fault == "stalled" and running then
+        VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, false, true, true)
+    end
+
+    if state.fault == "limp" and VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle) >= 950 then
+        local position = ENTITY.GET_ENTITY_COORDS(vehicle, false)
+        for _, shop in ipairs(WORKSHOPS) do
+            if distance_squared(position, shop) < 45^2 then
+                state.fault, state.heat = nil, 0
+                util.toast("Workshop repair complete. Full power restored.")
+                break
             end
         end
     end
-    damage_tick = now
-    return limit_since ~= nil, cutting
+    return state
 end
+
+local function maintain_engines(driven, now)
+    for vehicle, state in pairs(engines) do
+        if not ENTITY.DOES_ENTITY_EXIST(vehicle) or entities.handle_to_pointer(vehicle) ~= state.pointer
+            or ENTITY.IS_ENTITY_DEAD(vehicle, false) then
+            stop_smoke(state)
+            engines[vehicle] = nil
+        else
+            if vehicle ~= driven then
+                state.heat = math.max(0, state.heat - 0.055 * (now - state.updated) / 1000)
+                state.updated = now
+            end
+            update_smoke(vehicle, state)
+            if vehicle ~= driven and state.heat == 0 and not state.fault then
+                engines[vehicle] = nil
+            end
+        end
+    end
+end
+
+local function roadside_repair(now, repair_pressed)
+    local ped = PLAYER.PLAYER_PED_ID()
+    local closest, selected, hood_valid = 2.25^2, 0, false
+    if not menu.is_open() and PED.GET_VEHICLE_PED_IS_IN(ped, false) == 0 then
+        local position = ENTITY.GET_ENTITY_COORDS(ped, false)
+        for vehicle, state in pairs(engines) do
+            if state.fault == "stalled" and ENTITY.GET_ENTITY_SPEED(vehicle) < 0.5
+                and VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle) > 0
+                and VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) == 0 then
+                local bone = ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(vehicle, "bonnet")
+                local hood = bone ~= -1 and ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(vehicle, bone)
+                    or ENTITY.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(vehicle, 0, 1.6, 0.4)
+                local distance = distance_squared(position, hood)
+                if distance < closest then
+                    closest, selected = distance, vehicle
+                    hood_valid = VEHICLE.GET_IS_DOOR_VALID(vehicle, HOOD)
+                end
+            end
+        end
+    end
+    if selected ~= repair_vehicle then
+        repair_vehicle, repair_started = selected, nil
+    end
+    if selected == 0 then
+        return
+    end
+
+    local message
+    if hood_valid and VEHICLE.GET_VEHICLE_DOOR_ANGLE_RATIO(selected, HOOD) < 0.2 then
+        repair_started = nil
+        message = "E  Open hood"
+        if repair_pressed then
+            VEHICLE.SET_VEHICLE_DOOR_OPEN(selected, HOOD, false, false)
+        end
+    elseif not util.is_key_down(REPAIR_KEY) then
+        repair_started = nil
+        message = "Hold E  Roadside repair"
+    else
+        repair_started = repair_started or now
+        local progress = math.min(1, (now - repair_started) / ROADSIDE_REPAIR_MS)
+        message = ("Roadside repair  %d%%"):format(math.floor(progress * 100))
+        if progress == 1 then
+            local state = engines[selected]
+            state.fault, state.heat = "limp", HOT
+            VEHICLE.SET_VEHICLE_ENGINE_HEALTH(selected, LIMP_HEALTH)
+            -- Re-enable normal starting. GTA starts the engine when the player gets in.
+            VEHICLE.SET_VEHICLE_ENGINE_ON(selected, false, true, false)
+            if hood_valid then
+                VEHICLE.SET_VEHICLE_DOOR_SHUT(selected, HOOD, false)
+            end
+            util.toast("Roadside repair complete. Limp mode until you repair at a workshop.")
+        end
+    end
+    directx.draw_text(0.39, 0.83, message, 0, 0.68, white, false)
+end
+
+local function apply_drive_profile(vehicle, speed, forward_speed, gear, cutting, engine)
+    if cutting then
+        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
+        return
+    end
+
+    local profile = modes[mode]
+    local torque = profile.torque or 1
+    if engine and engine.fault == "limp" then
+        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, speed < 20 and 0.52 or 0.24)
+        return
+    end
+    if engine and engine.heat >= SMOKING then
+        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, torque * (1 - 0.60 * engine.heat))
+        return
+    end
+    if not profile.assist or gear < 1 or not VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle) then
+        return
+    end
+
+    local throttle = PAD.GET_CONTROL_NORMAL(0, ACCELERATE)
+    if throttle > 0.05 and forward_speed >= 0 and not control_held(HANDBRAKE)
+        and not control_held(BRAKE) then
+        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 1 + (torque - 1) * throttle)
+        if speed > 1 and speed < 55 and VEHICLE.IS_VEHICLE_ON_ALL_WHEELS(vehicle)
+            and not ENTITY.IS_ENTITY_IN_WATER(vehicle) then
+            -- Scale by mass so the extra acceleration follows the selected profile across cars.
+            local force = profile.assist * throttle * (1 - speed / 55)
+            ENTITY.APPLY_FORCE_TO_ENTITY_CENTER_OF_MASS(vehicle, 0, 0, force, 0, false, true, true, false)
+        end
+    end
+end
+
+util.on_stop(function()
+    for vehicle, state in pairs(engines) do
+        stop_smoke(state)
+        if story_mode() and state.fault == "stalled" and ENTITY.DOES_ENTITY_EXIST(vehicle)
+            and entities.handle_to_pointer(vehicle) == state.pointer then
+            VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, false, true, false)
+        end
+    end
+end)
 
 util.create_tick_handler(function()
     local press_up, press_down = pressed(MOUSE_5), pressed(MOUSE_4)
     local next_mode, previous_mode = pressed(PAGE_UP), pressed(PAGE_DOWN)
+    local repair_pressed = pressed(REPAIR_KEY)
+    local now = util.current_time_millis()
+    if not story_mode() then
+        for _, state in pairs(engines) do
+            stop_smoke(state)
+        end
+        active_vehicle, selected_gear, max_gear, shift_deadline = 0, nil, nil, nil
+        repair_vehicle, repair_started = 0, nil
+        reset_limiter()
+        return
+    end
     local vehicle = driver_vehicle()
     local accept_binds = vehicle ~= 0 and not menu.is_open()
     if accept_binds and next_mode ~= previous_mode then
@@ -316,8 +530,15 @@ util.create_tick_handler(function()
         reset_limiter()
     end
     if vehicle == 0 then
+        maintain_engines(0, now)
+        if not HUD.IS_PAUSE_MENU_ACTIVE() then
+            roadside_repair(now, repair_pressed)
+        else
+            repair_vehicle, repair_started = 0, nil
+        end
         return
     end
+    repair_vehicle, repair_started = 0, nil
 
     local pointer = entities.handle_to_pointer(vehicle)
     if pointer == 0 then
@@ -328,17 +549,15 @@ util.create_tick_handler(function()
     local forward_speed = ENTITY.GET_ENTITY_SPEED_VECTOR(vehicle, true).y
     local current = entities.get_current_gear(pointer)
     local rpm = entities.get_rpm(pointer)
-    local torque = modes[mode].torque
+    local engine = engines[vehicle]
+    local stalled = engine and engine.pointer == pointer and engine.fault == "stalled"
     local limiter_active, cutting = false, false
-    if torque then
-        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, torque)
-    elseif mode == MANUAL then
+    if mode == MANUAL and not stalled then
         max_gear = max_gear or drive_gear_count(vehicle)
         local handbrake_launch = speed < LAUNCH_MAX_SPEED and forward_speed > -0.5
-            and (PAD.IS_CONTROL_PRESSED(0, HANDBRAKE) or PAD.IS_DISABLED_CONTROL_PRESSED(0, HANDBRAKE))
+            and control_held(HANDBRAKE)
         local holding_gear = max_gear > 0 and current >= 1 and forward_speed >= 0.5
         if holding_gear then
-            local now = util.current_time_millis()
             selected_gear = selected_gear or math.min(current, max_gear)
             if shift_deadline then
                 if current == selected_gear then
@@ -361,14 +580,31 @@ util.create_tick_handler(function()
 
         -- The limiter also runs at a standstill, independently of gear control.
         if not shift_deadline and (holding_gear or handbrake_launch) then
-            limiter_active, cutting = apply_limiter(vehicle, pointer, rpm, util.current_time_millis(), handbrake_launch)
+            limiter_active, cutting = apply_limiter(vehicle, pointer, rpm, now, handbrake_launch)
         else
             reset_limiter()
         end
     end
 
+    engine = update_engine(vehicle, pointer, speed, limiter_active, now)
+    maintain_engines(vehicle, now)
+    local warning
+    if engine and engine.fault == "stalled" then
+        reset_limiter()
+        warning = "ENGINE STALLED"
+    else
+        apply_drive_profile(vehicle, speed, forward_speed, current, cutting, engine)
+        if engine and engine.heat >= SMOKING then
+            warning = "OVERHEATING"
+        elseif engine and engine.fault == "limp" then
+            warning = "LIMP MODE"
+        elseif engine and engine.heat >= HOT then
+            warning = "ENGINE HOT"
+        end
+    end
+
     if show_hud then
         local gear = current > 0 and tostring(current) or (forward_speed < -0.35 and "R" or "N")
-        draw_dial(speed, gear, math.max(0, math.min(1, entities.get_rpm(pointer))), limiter_active, cutting)
+        draw_dial(speed, gear, math.max(0, math.min(1, entities.get_rpm(pointer))), limiter_active, cutting, warning)
     end
 end)

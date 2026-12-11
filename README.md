@@ -27,25 +27,34 @@ while leaving the drive mode active.
 ## Drive modes
 
 - **Auto** uses GTA's stock shifting and torque.
-- **Sport**, **Sport+**, and **Track** shift automatically and apply torque
-  boosts of 15%, 25%, and 35%, respectively.
-- **Manual** holds the chosen forward gear. At redline it pulses torque and
-  drops the engine RPM while leaving the accelerator held. GTA uses the car's
-  own loaded engine sound as the revs dip and recover. To try it at a
-  standstill, hold the handbrake and floor the accelerator for about half a
-  second. The gauge displays **REV LIMIT** while
-  the limiter is active. If a requested gear fails
-  to engage, Drive Dial returns to the gear GTA actually engaged. GTA handles
-  the launch, braking, and reverse.
-- **Redline engine damage** is enabled by default. After roughly four seconds
-  of sustained limiting, the engine starts taking damage and can smoke or
-  fail. Staying on the limiter for up to twelve seconds can blow the car up.
-  Lift off or complete a shift to stop building redline time. Use the toggle
-  to keep the limiter without engine damage.
+- **Sport**, **Sport+**, and **Track** progressively increase throttle torque
+  and add forward acceleration under load. They shift automatically.
+- **Manual** uses the strongest acceleration profile and holds the chosen
+  forward gear. At redline it pulses torque and drops engine RPM while leaving
+  the accelerator held so GTA plays the car's own engine sound. At a
+  standstill, hold the handbrake and floor the accelerator to try it. If a
+  requested gear fails to engage, Drive Dial returns to the last engaged gear.
 
-Manual requires Stand's `entities.set_next_gear` API and GTA's maximum drive gear
-count native. Cloud checks use mocked Stand and GTA APIs. Verify rendering,
-mouse input, and gear behavior in Story Mode on your installation.
+## Overheating and repair
+
+Sustained redlining builds heat. The gauge warns you before the engine smokes,
+loses power, and eventually shuts down. A shift or lifting off helps it cool.
+The **Redline engine damage** toggle disables additional heat buildup.
+
+1. After a shutdown, pull over and get out. Walk to the front of the vehicle
+   and press **E** to open the hood if it has one.
+2. Hold **E** until the roadside repair completes. This lets the car start
+   again with reduced power in **Limp Mode**.
+3. Take it to a stock **Los Santos Customs** or **Beeker's Garage** and purchase
+   the in-game repair. Drive Dial restores full power when it detects the
+   repaired engine near the shop.
+
+Heat and limp-mode state are tracked per vehicle in the current script session.
+Check engine behavior, particle placement, and the in-game shop handoff in
+Story Mode on your installation. The cloud checks mock Stand and GTA APIs.
+
+Manual requires Stand's `entities.set_next_gear` API and GTA's maximum drive
+gear count native.
 
 The audible RPM bounce uses a game-build-dependent RPM field. Drive Dial checks
 it against Stand's RPM reading before writing. If it cannot verify the field,
