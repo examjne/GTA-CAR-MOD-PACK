@@ -10,13 +10,33 @@ local modes = {
 }
 local AUTO, MANUAL = 1, 5
 local MOUSE_4, MOUSE_5 = 0x05, 0x06
+local PAGE_UP, PAGE_DOWN = 0x21, 0x22
 local ACCELERATE = 71
-local LIMIT_RPM, RESUME_RPM, CUT_MS, RECOVERY_MS = 0.97, 0.91, 95, 35
+local LIMIT_RPM, CUT_MS, RECOVERY_MS = 0.94, 120, 60
+local SHIFT_TIMEOUT_MS, LIMIT_GRACE_MS = 850, 450
+local DAMAGE_AFTER_MS, FAILURE_AFTER_MS = 4000, 12000
+local DAMAGE_PER_SECOND = 160
 local CAN_SHIFT = type(entities.set_next_gear) == "function"
 local mode, show_hud, use_mph = AUTO, true, true
 local active_vehicle, selected_gear, max_gear = 0, nil, nil
-local up_held, down_held = util.is_key_down(MOUSE_4), util.is_key_down(MOUSE_5)
-local cut_until
+local damage_enabled = true
+local shift_deadline
+local cut_until, limit_since, last_cut, damage_tick = -RECOVERY_MS, nil, nil, nil
+local held = {}
+for _, key in ipairs({MOUSE_5, MOUSE_4, PAGE_UP, PAGE_DOWN}) do
+    held[key] = util.is_key_down(key)
+end
+
+local function pressed(key)
+    local down = util.is_key_down(key)
+    local edge = down and not held[key]
+    held[key] = down
+    return edge
+end
+
+local function reset_limiter()
+    cut_until, limit_since, last_cut, damage_tick = -RECOVERY_MS, nil, nil, nil
+end
 
 local function story_mode()
     return not util.is_session_started()
@@ -50,16 +70,17 @@ local function drive_gear_count(vehicle)
     return native_invoker.get_return_value_int()
 end
 
-local function cycle_mode()
+local function cycle_mode(direction)
     if not story_mode() then
         return
     end
-    mode = mode % #modes + 1
+    mode = (mode - 1 + direction) % #modes + 1
     if mode == MANUAL and not CAN_SHIFT then
-        mode = AUTO
+        mode = (mode - 1 + direction) % #modes + 1
         util.toast("Manual requires a Stand version with entities.set_next_gear.")
     end
-    selected_gear, cut_until = nil, nil
+    selected_gear, shift_deadline = nil, nil
+    reset_limiter()
     util.toast("Drive Dial  /  " .. modes[mode].name)
 end
 
@@ -82,15 +103,21 @@ local function shift(delta)
         local target = selected_gear or current
         selected_gear = math.max(1, math.min(max_gear, target + delta))
         if selected_gear ~= target then
-            cut_until = nil
+            shift_deadline = util.current_time_millis() + SHIFT_TIMEOUT_MS
+            reset_limiter()
         end
     end
 end
 
 local root = menu.list(menu.my_root(), "Drive Dial", {}, "Story Mode speedometer and drive modes")
-menu.action(root, "Cycle drive mode", {"drivedialmode"}, "Cycle Auto, Sport, Sport+, Track, and Manual.", cycle_mode)
-menu.action(root, "Upshift", {"drivedialup"}, "Shift up one gear in Manual. Default: Mouse 4.", function() shift(1) end)
-menu.action(root, "Downshift", {"drivedialdown"}, "Shift down one gear in Manual. Default: Mouse 5.", function() shift(-1) end)
+menu.action(root, "Next drive mode", {"drivedialmode"}, "Cycle drive modes forward. Default: Page Up.", function() cycle_mode(1) end)
+menu.action(root, "Previous drive mode", {"drivedialprev"}, "Cycle drive modes backward. Default: Page Down.", function() cycle_mode(-1) end)
+menu.action(root, "Upshift", {"drivedialup"}, "Shift up one gear in Manual. Default: Mouse 5.", function() shift(1) end)
+menu.action(root, "Downshift", {"drivedialdown"}, "Shift down one gear in Manual. Default: Mouse 4.", function() shift(-1) end)
+menu.toggle(root, "Redline engine damage", {}, "Sustained redlining damages the engine in Manual.", function(value)
+    damage_enabled = value
+    reset_limiter()
+end, true)
 menu.toggle(root, "Show speedometer", {}, "Show the right-side gauge while driving.", function(value)
     show_hud = value
 end, true)
@@ -171,15 +198,57 @@ local function draw_dial(speed, gear, rpm, limiting)
         limiting and redline or profile.accent)
 end
 
-util.create_tick_handler(function()
-    local up, down = util.is_key_down(MOUSE_4), util.is_key_down(MOUSE_5)
-    local press_up, press_down = up and not up_held, down and not down_held
-    up_held, down_held = up, down
+local function apply_limiter(vehicle, rpm, now)
+    -- Disabled-control input still reports a held throttle during a cut.
+    local throttle = math.max(PAD.GET_CONTROL_NORMAL(0, ACCELERATE),
+        PAD.GET_DISABLED_CONTROL_NORMAL(0, ACCELERATE))
+    if throttle <= 0.05 then
+        reset_limiter()
+        return false
+    end
 
+    if rpm >= LIMIT_RPM and now >= cut_until + RECOVERY_MS then
+        cut_until, last_cut = now + CUT_MS, now
+        limit_since = limit_since or now
+    end
+    local limiting = limit_since ~= nil and now < cut_until
+    if limiting then
+        PAD.DISABLE_CONTROL_ACTION(0, ACCELERATE, true)
+        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
+    elseif last_cut and now - last_cut > LIMIT_GRACE_MS then
+        reset_limiter()
+    end
+
+    if damage_enabled and limit_since and now - limit_since >= DAMAGE_AFTER_MS then
+        local elapsed = math.min(now - (damage_tick or now), 100)
+        local health = VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle)
+        if health > 0 then
+            if now - limit_since >= FAILURE_AFTER_MS or health <= 100 then
+                -- Reset first so a failed engine can't trigger another explosion next frame.
+                reset_limiter()
+                VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, 0)
+                VEHICLE.EXPLODE_VEHICLE(vehicle, true, false)
+            else
+                VEHICLE.SET_VEHICLE_ENGINE_HEALTH(vehicle, math.max(100,
+                    health - DAMAGE_PER_SECOND * elapsed / 1000))
+            end
+        end
+    end
+    damage_tick = now
+    return limiting
+end
+
+util.create_tick_handler(function()
+    local press_up, press_down = pressed(MOUSE_5), pressed(MOUSE_4)
+    local next_mode, previous_mode = pressed(PAGE_UP), pressed(PAGE_DOWN)
     local vehicle = driver_vehicle()
+    local accept_binds = vehicle ~= 0 and not menu.is_open()
+    if accept_binds and next_mode ~= previous_mode then
+        cycle_mode(next_mode and 1 or -1)
+    end
     if vehicle ~= active_vehicle then
-        active_vehicle, selected_gear, max_gear = vehicle, nil, nil
-        cut_until = nil
+        active_vehicle, selected_gear, max_gear, shift_deadline = vehicle, nil, nil, nil
+        reset_limiter()
     end
     if vehicle == 0 then
         return
@@ -202,24 +271,30 @@ util.create_tick_handler(function()
         max_gear = max_gear or drive_gear_count(vehicle)
         if max_gear < 1 or current <= 0 or forward_speed < 0.5 then
             -- Let GTA handle stopping, reverse, and the launch into first.
-            selected_gear, cut_until = nil, nil
+            selected_gear, shift_deadline = nil, nil
+            reset_limiter()
         else
+            local now = util.current_time_millis()
             selected_gear = selected_gear or math.min(current, max_gear)
-            if press_up ~= press_down and not menu.is_open() then
+            if shift_deadline then
+                if current == selected_gear then
+                    shift_deadline = nil
+                elseif now >= shift_deadline then
+                    local refused_gear = selected_gear
+                    selected_gear, shift_deadline = math.min(current, max_gear), nil
+                    util.toast(("Gear %d did not engage. Holding gear %d."):format(refused_gear, current))
+                end
+            end
+
+            if accept_binds and press_up ~= press_down then
                 shift(press_up and 1 or -1)
             end
             entities.set_next_gear(pointer, selected_gear)
 
-            local now = util.current_time_millis()
-            if rpm <= RESUME_RPM or selected_gear ~= current then
-                cut_until = nil
-            elseif rpm >= LIMIT_RPM and (not cut_until or now >= cut_until + RECOVERY_MS)
-                and PAD.IS_CONTROL_PRESSED(0, ACCELERATE) then
-                cut_until = now + CUT_MS
-            end
-            limiting = cut_until ~= nil and now < cut_until
-            if limiting then
-                PAD.DISABLE_CONTROL_ACTION(0, ACCELERATE, true)
+            if shift_deadline then
+                reset_limiter()
+            else
+                limiting = apply_limiter(vehicle, rpm, now)
             end
         end
     end
