@@ -29,10 +29,11 @@ while leaving the drive mode active.
 - **Auto** uses GTA's stock shifting and torque.
 - **Sport**, **Sport+**, and **Track** shift automatically and apply torque
   boosts of 15%, 25%, and 35%, respectively.
-- **Manual** holds the chosen forward gear. At redline it alternates short
-  throttle cuts with full throttle recovery so GTA's engine sound can bounce
-  on the limiter. To try it at a standstill, hold the handbrake and floor the
-  accelerator for about half a second. The gauge displays **REV LIMIT** while
+- **Manual** holds the chosen forward gear. At redline it pulses torque and
+  drops the engine RPM while leaving the accelerator held. GTA uses the car's
+  own loaded engine sound as the revs dip and recover. To try it at a
+  standstill, hold the handbrake and floor the accelerator for about half a
+  second. The gauge displays **REV LIMIT** while
   the limiter is active. If a requested gear fails
   to engage, Drive Dial returns to the gear GTA actually engaged. GTA handles
   the launch, braking, and reverse.
@@ -45,3 +46,8 @@ while leaving the drive mode active.
 Manual requires Stand's `entities.set_next_gear` API and GTA's maximum drive gear
 count native. Cloud checks use mocked Stand and GTA APIs. Verify rendering,
 mouse input, and gear behavior in Story Mode on your installation.
+
+The audible RPM bounce uses a game-build-dependent RPM field. Drive Dial checks
+it against Stand's RPM reading before writing. If it cannot verify the field,
+it reports torque-only limiting in a Stand toast. The RPM field signature is
+documented in [GTAVManualTransmission](https://github.com/ikt32/GTAVManualTransmission/blob/master/Gears/Memory/VehicleExtensions.cpp).

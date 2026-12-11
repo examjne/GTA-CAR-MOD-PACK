@@ -23,7 +23,8 @@ local mode, show_hud, use_mph = AUTO, true, true
 local active_vehicle, selected_gear, max_gear = 0, nil, nil
 local damage_enabled = true
 local shift_deadline
-local limit_since, launch_since, damage_tick
+local limit_since, limit_peak, launch_since, damage_tick
+local rpm_offset, checked_rpm_offset, warned_rpm_offset
 local held = {}
 for _, key in ipairs({MOUSE_5, MOUSE_4, PAGE_UP, PAGE_DOWN}) do
     held[key] = util.is_key_down(key)
@@ -37,7 +38,7 @@ local function pressed(key)
 end
 
 local function reset_limiter()
-    limit_since, launch_since, damage_tick = nil, nil, nil
+    limit_since, limit_peak, launch_since, damage_tick = nil, nil, nil, nil
 end
 
 local function story_mode()
@@ -200,10 +201,39 @@ local function draw_dial(speed, gear, rpm, limiter_active, cutting)
         limiter_active and redline or profile.accent)
 end
 
-local function apply_limiter(vehicle, rpm, now, handbrake_launch)
-    -- Read physical throttle even on frames where the limiter disables it.
-    local throttle = math.max(PAD.GET_CONTROL_NORMAL(0, ACCELERATE),
-        PAD.GET_DISABLED_CONTROL_NORMAL(0, ACCELERATE))
+local function cap_engine_rpm(pointer, rpm, ceiling)
+    if not checked_rpm_offset then
+        checked_rpm_offset = true
+        -- CVehicle RPM field load documented by GTAVManualTransmission.
+        local instruction = memory.scan("76 03 0F 28 F0 F3 44 0F 10 93")
+        if instruction and instruction ~= 0 then
+            local offset = memory.read_int(instruction + 10)
+            if offset >= 0x100 and offset <= 0x3000 and offset % 4 == 0 then
+                rpm_offset = offset
+            end
+        end
+    end
+
+    if rpm_offset then
+        local address = pointer + rpm_offset
+        local value = memory.read_float(address)
+        -- Check against Stand's independent RPM getter before every write.
+        if math.abs(value - rpm) < 0.005 then
+            if value > ceiling then
+                memory.write_float(address, ceiling)
+            end
+            return
+        end
+    end
+
+    if not warned_rpm_offset then
+        warned_rpm_offset = true
+        util.toast("Drive Dial: RPM audio control unavailable on this GTA build. Using torque-only limiting.")
+    end
+end
+
+local function apply_limiter(vehicle, pointer, rpm, now, handbrake_launch)
+    local throttle = PAD.GET_CONTROL_NORMAL(0, ACCELERATE)
     if throttle <= 0.05 or not VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle) then
         reset_limiter()
         return false, false
@@ -217,8 +247,8 @@ local function apply_limiter(vehicle, rpm, now, handbrake_launch)
     end
 
     local launch_ready = launch_since ~= nil and now - launch_since >= LAUNCH_HOLD_MS
-    if not limit_since and (rpm >= LIMIT_RPM or launch_ready) then
-        limit_since = now
+    if not limit_since and (rpm >= LIMIT_RPM or (launch_ready and rpm >= 0.62)) then
+        limit_since, limit_peak = now, math.min(rpm, 0.97)
     end
 
     local cutting = false
@@ -226,10 +256,16 @@ local function apply_limiter(vehicle, rpm, now, handbrake_launch)
         local phase = (now - limit_since) % PULSE_MS
         if not launch_ready and phase >= CUT_MS and rpm < REARM_RPM then
             reset_limiter()
-        elseif phase < CUT_MS then
-            cutting = true
-            PAD.DISABLE_CONTROL_ACTION(0, ACCELERATE, true)
-            VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
+        else
+            cutting = phase < CUT_MS
+            if cutting then
+                VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
+            end
+            -- The accelerator stays down so GTA keeps playing the car's loaded engine sound.
+            -- Lower the RPM on each cut, then let the pitch climb during recovery.
+            local recovery = math.max(0, (phase - CUT_MS) / (PULSE_MS - CUT_MS))
+            local ceiling = limit_peak - 0.10 * (1 - recovery)
+            cap_engine_rpm(pointer, rpm, ceiling)
         end
     end
 
@@ -276,7 +312,7 @@ util.create_tick_handler(function()
     local speed = ENTITY.GET_ENTITY_SPEED(vehicle)
     local forward_speed = ENTITY.GET_ENTITY_SPEED_VECTOR(vehicle, true).y
     local current = entities.get_current_gear(pointer)
-    local rpm = math.max(0, math.min(1, entities.get_rpm(pointer)))
+    local rpm = entities.get_rpm(pointer)
     local torque = modes[mode].torque
     local limiter_active, cutting = false, false
     if torque then
@@ -310,7 +346,7 @@ util.create_tick_handler(function()
 
         -- The limiter also runs at a standstill, independently of gear control.
         if not shift_deadline and (holding_gear or handbrake_launch) then
-            limiter_active, cutting = apply_limiter(vehicle, rpm, util.current_time_millis(), handbrake_launch)
+            limiter_active, cutting = apply_limiter(vehicle, pointer, rpm, util.current_time_millis(), handbrake_launch)
         else
             reset_limiter()
         end
@@ -318,6 +354,6 @@ util.create_tick_handler(function()
 
     if show_hud then
         local gear = current > 0 and tostring(current) or (forward_speed < -0.35 and "R" or "N")
-        draw_dial(speed, gear, rpm, limiter_active, cutting)
+        draw_dial(speed, gear, math.max(0, math.min(1, entities.get_rpm(pointer))), limiter_active, cutting)
     end
 end)
