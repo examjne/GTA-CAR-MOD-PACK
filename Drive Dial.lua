@@ -13,9 +13,10 @@ local MOUSE_4, MOUSE_5 = 0x05, 0x06
 local PAGE_UP, PAGE_DOWN = 0x21, 0x22
 local ACCELERATE, BRAKE, EXIT_VEHICLE, HANDBRAKE = 71, 72, 75, 76
 local REPAIR_KEY, HOOD = 0x45, 4
-local EXIT_GRACE_MS = 2500
-local LIMIT_RPM, REARM_RPM = 0.92, 0.78
-local CUT_MS, PULSE_MS = 75, 180
+local EXIT_GRACE_MS, EXIT_FALLBACK_MS, EXIT_MAX_SPEED = 2500, 400, 2.0
+local LIMIT_RPM, LIMIT_RPM_DROP = 0.92, 0.065
+local CUT_MS, PULSE_MS = 45, 115
+local LIMIT_MIN_SPEED_RATIO = 0.8
 local LAUNCH_HOLD_MS, LAUNCH_MAX_SPEED = 450, 2.5
 local SHIFT_TIMEOUT_MS = 850
 local HOT, SMOKING, SHUTDOWN = 0.45, 0.58, 1.0
@@ -30,8 +31,8 @@ local mode, show_hud, use_mph = AUTO, true, true
 local active_vehicle, selected_gear, max_gear = 0, nil, nil
 local damage_enabled = true
 local shift_deadline
-local exit_vehicle, exit_until = 0, 0
-local limit_since, limit_peak, launch_since
+local exit_vehicle, exit_until, exit_task_at = 0, 0, nil
+local limit_since, limit_peak, limit_speed, limit_gear, launch_since
 local engines = {}
 local repair_vehicle, repair_started = 0, nil
 local rpm_offset, checked_rpm_offset, warned_rpm_offset
@@ -52,7 +53,7 @@ local function control_held(control)
 end
 
 local function reset_limiter()
-    limit_since, limit_peak, launch_since = nil, nil, nil
+    limit_since, limit_peak, limit_speed, limit_gear, launch_since = nil, nil, nil, nil, nil
 end
 
 local function story_mode()
@@ -69,27 +70,35 @@ local function driver_vehicle()
     local ped = PLAYER.PLAYER_PED_ID()
     local vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, false)
     if vehicle == 0 or VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) ~= ped then
-        exit_vehicle, exit_until = 0, 0
-        return 0
-    end
-
-    if vehicle ~= exit_vehicle then
-        exit_vehicle, exit_until = 0, 0
-    end
-    local now = util.current_time_millis()
-    if control_held(EXIT_VEHICLE) then
-        exit_vehicle, exit_until = vehicle, now + EXIT_GRACE_MS
-        return 0
-    end
-    if vehicle == exit_vehicle and now < exit_until then
+        exit_vehicle, exit_until, exit_task_at = 0, 0, nil
         return 0
     end
 
     local model = ENTITY.GET_ENTITY_MODEL(vehicle)
-    if VEHICLE.IS_THIS_MODEL_A_CAR(model) or VEHICLE.IS_THIS_MODEL_A_BIKE(model) then
-        return vehicle
+    if not (VEHICLE.IS_THIS_MODEL_A_CAR(model) or VEHICLE.IS_THIS_MODEL_A_BIKE(model)) then
+        return 0
     end
-    return 0
+
+    if vehicle ~= exit_vehicle then
+        exit_vehicle, exit_until, exit_task_at = 0, 0, nil
+    end
+    local now = util.current_time_millis()
+    if control_held(EXIT_VEHICLE) then
+        if now >= exit_until then
+            exit_task_at = now + EXIT_FALLBACK_MS
+        end
+        exit_vehicle, exit_until = vehicle, now + EXIT_GRACE_MS
+    end
+    if vehicle == exit_vehicle and now < exit_until then
+        if exit_task_at and now >= exit_task_at and ENTITY.GET_ENTITY_SPEED(vehicle) <= EXIT_MAX_SPEED then
+            -- Give GTA first refusal, then request the ordinary door exit once.
+            exit_task_at = nil
+            TASK.TASK_LEAVE_VEHICLE(ped, vehicle, 0)
+        end
+        return 0
+    end
+
+    return vehicle
 end
 
 local function drive_gear_count(vehicle)
@@ -229,7 +238,7 @@ local function draw_dial(speed, gear, rpm, limiter_active, cutting, warning)
         (warning or limiter_active) and redline or profile.accent)
 end
 
-local function cap_engine_rpm(pointer, rpm, ceiling)
+local function set_limiter_rpm(pointer, rpm, target)
     if not checked_rpm_offset then
         checked_rpm_offset = true
         -- CVehicle RPM field load documented by GTAVManualTransmission.
@@ -247,10 +256,10 @@ local function cap_engine_rpm(pointer, rpm, ceiling)
         local value = memory.read_float(address)
         -- Check against Stand's independent RPM getter before every write.
         if math.abs(value - rpm) < 0.005 then
-            if value > ceiling then
-                memory.write_float(address, ceiling)
+            if math.abs(value - target) >= 0.005 then
+                memory.write_float(address, target)
             end
-            return
+            return true
         end
     end
 
@@ -258,11 +267,13 @@ local function cap_engine_rpm(pointer, rpm, ceiling)
         warned_rpm_offset = true
         util.toast("Drive Dial: RPM audio control unavailable on this GTA build. Using torque-only limiting.")
     end
+    return false
 end
 
-local function apply_limiter(vehicle, pointer, rpm, now, handbrake_launch)
+local function apply_limiter(vehicle, pointer, rpm, speed, gear, now, handbrake_launch)
     local throttle = PAD.GET_CONTROL_NORMAL(0, ACCELERATE)
-    if throttle <= 0.05 or not VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle) then
+    if throttle < 0.65 or not VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle)
+        or (not handbrake_launch and control_held(BRAKE)) then
         reset_limiter()
         return false, false
     end
@@ -275,26 +286,32 @@ local function apply_limiter(vehicle, pointer, rpm, now, handbrake_launch)
     end
 
     local launch_ready = launch_since ~= nil and now - launch_since >= LAUNCH_HOLD_MS
+    if limit_since and not launch_ready
+        and (gear ~= limit_gear or speed < limit_speed * LIMIT_MIN_SPEED_RATIO) then
+        reset_limiter()
+        return false, false
+    end
+
     if not limit_since and (rpm >= LIMIT_RPM or (launch_ready and rpm >= 0.62)) then
-        limit_since, limit_peak = now, math.min(rpm, 0.97)
+        limit_since, limit_peak = now, math.max(0.86, math.min(rpm, 0.98))
+        limit_speed, limit_gear = speed, gear
+    end
+    if not limit_since then
+        return false, false
     end
 
-    local cutting = false
-    if limit_since then
-        local phase = (now - limit_since) % PULSE_MS
-        if not launch_ready and phase >= CUT_MS and rpm < REARM_RPM then
-            reset_limiter()
-        else
-            cutting = phase < CUT_MS
-            -- The accelerator stays down so GTA keeps playing the car's loaded engine sound.
-            -- Lower the RPM on each cut, then let the pitch climb during recovery.
-            local recovery = math.max(0, (phase - CUT_MS) / (PULSE_MS - CUT_MS))
-            local ceiling = limit_peak - 0.10 * (1 - recovery)
-            cap_engine_rpm(pointer, rpm, ceiling)
-        end
+    -- A short torque interruption followed by a small RPM recovery imitates a spark-cut limiter.
+    -- Keep the pedal input live so GTA continues to use the car's loaded engine sound.
+    local phase = (now - limit_since) % PULSE_MS
+    local cutting = phase < CUT_MS
+    local recovery = math.max(0, (phase - CUT_MS) / (PULSE_MS - CUT_MS))
+    local target = limit_peak - LIMIT_RPM_DROP * (1 - recovery)
+    if not set_limiter_rpm(pointer, rpm, target) and not launch_ready and rpm < 0.78 then
+        reset_limiter()
+        return false, false
     end
 
-    return limit_since ~= nil, cutting
+    return true, cutting
 end
 
 local function distance_squared(a, b)
@@ -463,9 +480,14 @@ local function roadside_repair(now, repair_pressed)
     directx.draw_text(0.39, 0.83, message, 0, 0.68, white, false)
 end
 
-local function apply_drive_profile(vehicle, speed, forward_speed, gear, cutting, engine)
-    if cutting then
-        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, 0.2)
+local function apply_drive_profile(vehicle, speed, forward_speed, gear, limiting, cutting, engine)
+    if limiting then
+        local recovery_torque = engine and engine.fault == "limp" and 0.52 or 1.2
+        if engine and engine.heat >= SMOKING then
+            recovery_torque = recovery_torque * (1 - 0.45 * engine.heat)
+        end
+        VEHICLE.SET_VEHICLE_CHEAT_POWER_INCREASE(vehicle, cutting and recovery_torque * 0.45
+            or recovery_torque)
         return
     end
 
@@ -516,6 +538,7 @@ util.create_tick_handler(function()
             stop_smoke(state)
         end
         active_vehicle, selected_gear, max_gear, shift_deadline = 0, nil, nil, nil
+        exit_vehicle, exit_until, exit_task_at = 0, 0, nil
         repair_vehicle, repair_started = 0, nil
         reset_limiter()
         return
@@ -580,7 +603,7 @@ util.create_tick_handler(function()
 
         -- The limiter also runs at a standstill, independently of gear control.
         if not shift_deadline and (holding_gear or handbrake_launch) then
-            limiter_active, cutting = apply_limiter(vehicle, pointer, rpm, now, handbrake_launch)
+            limiter_active, cutting = apply_limiter(vehicle, pointer, rpm, speed, current, now, handbrake_launch)
         else
             reset_limiter()
         end
@@ -593,7 +616,7 @@ util.create_tick_handler(function()
         reset_limiter()
         warning = "ENGINE STALLED"
     else
-        apply_drive_profile(vehicle, speed, forward_speed, current, cutting, engine)
+        apply_drive_profile(vehicle, speed, forward_speed, current, limiter_active, cutting, engine)
         if engine and engine.heat >= SMOKING then
             warning = "OVERHEATING"
         elseif engine and engine.fault == "limp" then

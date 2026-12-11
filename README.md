@@ -22,7 +22,9 @@ while you drive a car or motorcycle.
 | Downshift | `drivedialdown` | Mouse 4 |
 
 **Use MPH** switches between mph and km/h. **Show speedometer** hides the gauge
-while leaving the drive mode active.
+while leaving the drive mode active. To exit, press GTA's normal vehicle exit
+button. If GTA leaves you seated, Drive Dial requests a normal door exit once
+the car is nearly stopped.
 
 ## Drive modes
 
@@ -30,8 +32,9 @@ while leaving the drive mode active.
 - **Sport**, **Sport+**, and **Track** progressively increase throttle torque
   and add forward acceleration under load. They shift automatically.
 - **Manual** uses the strongest acceleration profile and holds the chosen
-  forward gear. At redline it pulses torque and drops engine RPM while leaving
-  the accelerator held so GTA plays the car's own engine sound. At a
+  forward gear. At redline it keeps the accelerator input live and pulses
+  engine RPM and torque about nine times per second. The short drop and
+  recovery imitate the stutter of an ignition-cut limiter using GTA's engine audio. At a
   standstill, hold the handbrake and floor the accelerator to try it. If a
   requested gear fails to engage, Drive Dial returns to the last engaged gear.
 
@@ -60,3 +63,7 @@ The audible RPM bounce uses a game-build-dependent RPM field. Drive Dial checks
 it against Stand's RPM reading before writing. If it cannot verify the field,
 it reports torque-only limiting in a Stand toast. The RPM field signature is
 documented in [GTAVManualTransmission](https://github.com/ikt32/GTAVManualTransmission/blob/master/Gears/Memory/VehicleExtensions.cpp).
+
+The limiter's short drop and recovery are based on how the
+[rusEFI hard limiter](https://github.com/rusefi/rusefi/blob/master/firmware/controllers/limp_manager.cpp)
+cuts spark and resumes below its RPM threshold.
