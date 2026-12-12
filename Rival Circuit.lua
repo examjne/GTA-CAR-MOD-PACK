@@ -1,6 +1,8 @@
 -- Stand Lua script. Night drag tournaments with local Story Mode NPCs.
 util.require_natives(1681379138)
 
+local VERSION = "1.4"
+
 -- Sandy Shores 28L/11R centerline, oriented east for the drag strip.
 local CENTER = {x = 1319.28, y = 3146.99, z = 40.55}
 local SHOW_CENTER = {x = 1336.32, y = 3083.85, z = 40.55}
@@ -12,7 +14,10 @@ local STAGE_KEY = 0x4A
 local driver_hash = util.joaat("s_m_y_xmech_02")
 local spectator_hash = util.joaat("a_m_y_hipster_02")
 local fallback_hash = util.joaat("elegy2")
-local sit_dict, sit_clip = "anim@heists@fleeca_bank@ig_7_jetski_owner", "owner_idle"
+local seat_animations = {
+    {dict = "anim@heists@fleeca_bank@ig_7_jetski_owner", clip = "owner_idle"},
+    {dict = "timetable@jimmy@mics3_ig_15@", clip = "mics3_15_base_jimmy"},
+}
 local cheer_dict, cheer_clip = "amb@world_human_cheering@male_a", "base"
 local driveby_weapon = util.joaat("WEAPON_MICROSMG")
 local driveby_pattern = util.joaat("FIRING_PATTERN_BURST_FIRE_DRIVEBY")
@@ -52,8 +57,6 @@ end
 local launch = course_point(0, 0)
 local meet_point = show_point(28, 0)
 local finish_line = course_point(DISTANCE, 0)
-local finish_left = course_point(DISTANCE, -FINISH_HALF_WIDTH)
-local finish_right = course_point(DISTANCE, FINISH_HALF_WIDTH)
 
 local function story_mode()
     return not util.is_session_started() and not util.is_session_transition_active()
@@ -120,15 +123,6 @@ local function draw(title, detail)
     directx.draw_text(0.046, 0.144, title, 0, 0.94, orange, false)
     directx.draw_text(0.047, 0.186, detail, 0, 0.61, shadow, false)
     directx.draw_text(0.046, 0.184, detail, 0, 0.61, white, false)
-end
-
-local function draw_gate()
-    -- Stand's DRAW_MARKER wrapper can fault when it passes texture arguments to GTA.
-    local left, right = finish_left, finish_right
-    local ground, top = finish_line.z + 0.1, finish_line.z + 4.1
-    GRAPHICS.DRAW_LINE(left.x, left.y, ground, left.x, left.y, top, 255, 122, 38, 255)
-    GRAPHICS.DRAW_LINE(right.x, right.y, ground, right.x, right.y, top, 255, 122, 38, 255)
-    GRAPHICS.DRAW_LINE(left.x, left.y, top, right.x, right.y, top, 255, 122, 38, 255)
 end
 
 local function choose_entry(index, tier)
@@ -204,7 +198,7 @@ local function open_meet(now)
     request_model(fallback_hash)
     request_model(driver_hash)
     request_model(spectator_hash)
-    STREAMING.REQUEST_ANIM_DICT(sit_dict)
+    for _, animation in ipairs(seat_animations) do STREAMING.REQUEST_ANIM_DICT(animation.dict) end
     STREAMING.REQUEST_ANIM_DICT(cheer_dict)
     STREAMING.REQUEST_COLLISION_AT_COORD(meet_point.x, meet_point.y, meet_point.z)
 end
@@ -250,28 +244,36 @@ local function new_spectator(position, heading, model)
 end
 
 local function seat_on_car(car)
-    if not STREAMING.HAS_ANIM_DICT_LOADED(sit_dict) then return nil end
-    local lower, upper = buffer("bounds_min", 24), buffer("bounds_max", 24)
-    MISC.GET_MODEL_DIMENSIONS(ENTITY.GET_ENTITY_MODEL(car), lower, upper)
-    local bounds = memory.read_vector3(upper)
-    local hood = ENTITY.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(car, 0, bounds.y * 0.58, 0)
-    local ray = SHAPETEST.START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(
-        hood.x, hood.y, hood.z + bounds.z + 1.5, hood.x, hood.y, hood.z - 0.7, 2, 0, 7)
-    local hit, point, normal, struck = buffer("seat_hit", 4), buffer("seat_point", 24),
-        buffer("seat_normal", 24), buffer("seat_car", 4)
-    local status = SHAPETEST.GET_SHAPE_TEST_RESULT(ray, hit, point, normal, struck)
-    if status ~= 2 or memory.read_int(hit) == 0 or memory.read_int(struck) ~= car then
-        return nil
+    local animation
+    for _, candidate in ipairs(seat_animations) do
+        if STREAMING.HAS_ANIM_DICT_LOADED(candidate.dict) then
+            animation = candidate
+            break
+        end
     end
+    if not animation then return nil end
 
-    local contact = memory.read_vector3(point)
-    local surface = {x = contact.x, y = contact.y, z = contact.z + 0.08}
-    local ped = new_spectator(surface, (HEADING + 180) % 360, driver_hash)
+    local forward, height = 1.38, 0.67
+    local bonnet = ENTITY.GET_ENTITY_BONE_INDEX_BY_NAME(car, "bonnet")
+    if bonnet >= 0 then
+        local bone = ENTITY.GET_WORLD_POSITION_OF_ENTITY_BONE(car, bonnet)
+        local offset = ENTITY.GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(car, bone.x, bone.y, bone.z)
+        forward = clamp(offset.y, 0.80, 1.72)
+        height = clamp(offset.z + 0.06, 0.24, 0.86)
+    end
+    local position = ENTITY.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(car, 0, forward, height)
+    local ped = new_spectator(position, ENTITY.GET_ENTITY_HEADING(car), driver_hash)
     if ped == 0 then return nil end
-    local offset = ENTITY.GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(car, surface.x, surface.y, surface.z)
-    ENTITY.ATTACH_ENTITY_TO_ENTITY(ped, car, -1, offset.x, offset.y, offset.z,
+
+    ENTITY.ATTACH_ENTITY_TO_ENTITY(ped, car, -1, 0, forward, height,
         0, 0, 0, false, false, false, true, 2, true, 0)
-    TASK.TASK_PLAY_ANIM(ped, sit_dict, sit_clip, 4.0, -4.0, -1, 1, 1.0, false, false, false)
+    if not ENTITY.IS_ENTITY_ATTACHED_TO_ENTITY(ped, car) then
+        -- The display car is already frozen. Keep the seat on its hood until the car is removed.
+        ENTITY.SET_ENTITY_COLLISION(ped, false, false)
+        ENTITY.SET_ENTITY_COORDS_NO_OFFSET(ped, position.x, position.y, position.z, false, false, false)
+        ENTITY.FREEZE_ENTITY_POSITION(ped, true)
+    end
+    TASK.TASK_PLAY_ANIM(ped, animation.dict, animation.clip, 4.0, -4.0, -1, 1, 1.0, false, false, false)
     return ped
 end
 
@@ -285,7 +287,7 @@ end
 
 local function spawn_slot(index, entry, position, now)
     local heading = (HEADING + 180) % 360
-    local slot = {spectators = {}, ready_at = now + 420}
+    local slot = {spectators = {}, ready_at = now + 420, settle_until = now + 2700, seat_until = now + 8500}
     meet.slots[index] = slot
     if not entry.taken and position then
         slot.car = make_car(entry, position, heading)
@@ -341,14 +343,24 @@ local function update_meet(now)
             slot.ready_at = nil
             if exists(slot.car) then
                 local rotation = ENTITY.GET_ENTITY_ROTATION(slot.car, 2)
-                if VEHICLE.IS_VEHICLE_ON_ALL_WHEELS(slot.car)
+                if ENTITY.GET_ENTITY_SPEED(slot.car) < 0.65
+                    and not ENTITY.IS_ENTITY_IN_AIR(slot.car)
                     and math.abs(rotation.x) < 9 and math.abs(rotation.y) < 9 then
                     ENTITY.FREEZE_ENTITY_POSITION(slot.car, true)
-                    slot.perched = seat_on_car(slot.car)
+                    slot.seat_at = now
+                elseif now < slot.settle_until then
+                    slot.ready_at = now + 250
                 else
                     dispose(slot.car)
                     slot.car = nil
                 end
+            end
+        end
+        if slot.seat_at and now >= slot.seat_at then
+            slot.seat_at = nil
+            if exists(slot.car) then
+                slot.perched = seat_on_car(slot.car)
+                if not slot.perched and now < slot.seat_until then slot.seat_at = now + 350 end
             end
         end
     end
@@ -417,7 +429,7 @@ local function close_meet()
         dispose(slot.car)
     end
     for hash in pairs(meet.models) do STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(hash) end
-    STREAMING.REMOVE_ANIM_DICT(sit_dict)
+    for _, animation in ipairs(seat_animations) do STREAMING.REMOVE_ANIM_DICT(animation.dict) end
     STREAMING.REMOVE_ANIM_DICT(cheer_dict)
     meet = nil
 end
@@ -799,7 +811,6 @@ local function update_race(ped, now)
         return
     end
 
-    draw_gate()
     local along, side = score(race.player)
     local rival_along, rival_side, rival_position = score(race.opponent)
     if not race.started then
@@ -814,7 +825,7 @@ local function update_race(ped, now)
             race.rival_along, race.rival_side = rival_along, rival_side
             VEHICLE.SET_VEHICLE_HANDBRAKE(race.opponent, false)
             crowd_reaction(now)
-            draw("GO", "Cross the finish gate.")
+            draw("GO", "Race to the orange finish blip.")
         end
         return
     end
@@ -836,7 +847,7 @@ local function update_race(ped, now)
         local detail = ("%d / %d m    |    Rival %d m"):format(
             math.floor(clamp(along, 0, DISTANCE)), math.floor(DISTANCE), math.floor(math.max(0, rival_along)))
         if along > DISTANCE - 50 and math.abs(side) > FINISH_HALF_WIDTH then
-            detail = "Aim for the marked finish gate."
+            detail = "Aim for the orange finish blip."
         end
         draw(("%.2f s"):format(elapsed), detail)
     end
@@ -854,7 +865,7 @@ local function return_to_grid()
     util.toast("Back at staging. Press J for your next heat.")
 end
 
-local root = menu.list(menu.my_root(), "Rival Circuit", {}, "Sandy Shores Night Drags")
+local root = menu.list(menu.my_root(), "Rival Circuit", {}, "Sandy Shores Night Drags v" .. VERSION)
 menu.action(root, "Stage next heat", {"rivalstage"}, "Join the bracket or line up for the next race. Default: J.", enter_heat)
 menu.action(root, "Return to staging", {"rivalreturn"}, "From a stop at the airfield, return to the start between heats.", return_to_grid)
 menu.action(root, "Cancel race", {"rivalcancel"}, "Cancel the current heat and keep your bracket.", function()
@@ -896,6 +907,7 @@ util.on_stop(function()
     cleanup()
     for _, pointer in pairs(buffers) do memory.free(pointer) end
 end)
+util.toast("Rival Circuit v" .. VERSION .. " loaded")
 util.create_tick_handler(function()
     local held = util.is_key_down(STAGE_KEY)
     local pressed = held and not stage_held

@@ -103,6 +103,7 @@ cuts spark and resumes below its RPM threshold.
 ## Rival Circuit
 
 Install and start [Rival Circuit.lua](Rival%20Circuit.lua) in Stand. The
+current build displays **Rival Circuit v1.4 loaded** at startup.
 **Sandy Shores Night Drags** meet runs from **20:00 to 04:00 in GTA time**.
 Look for the airfield's race marker. The meet has a custom-car lineup and
 NPCs sitting on cars, cheering, drinking, and smoking on the adjacent short
@@ -110,7 +111,7 @@ runway. The crowd reacts when a heat launches and when you win.
 
 Bring your own car. Stop near staging and press **J**, or choose **Stage next
 heat** in the Rival Circuit menu. The script lines up both cars for a 402 m
-drag. Wait for **GO** and cross the marked finish gate. You can change lanes
+drag. Wait for **GO** and cross the finish at the orange map blip. You can change lanes
 during a heat. Between wins, drive back to the start or stop and select
 **Return to staging**.
 
