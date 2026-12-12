@@ -105,7 +105,8 @@ cuts spark and resumes below its RPM threshold.
 Install and start [Rival Circuit.lua](Rival%20Circuit.lua) in Stand. The
 **Sandy Shores Night Drags** meet runs from **20:00 to 04:00 in GTA time**.
 Look for the airfield's race marker. The meet has a custom-car lineup and
-NPCs sitting on cars, cheering, drinking, and smoking beside the strip.
+NPCs sitting on cars, cheering, drinking, and smoking on the adjacent short
+runway. The crowd reacts when a heat launches and when you win.
 
 Bring your own car. Stop near staging and press **J**, or choose **Stage next
 heat** in the Rival Circuit menu. The script lines up both cars for a 402 m
@@ -119,6 +120,11 @@ Winning the final earns a title. **Tournament standings** shows your round,
 titles, and record. **Max-build lineup** brings the strongest cars to the next
 meet. The course uses the long Sandy Shores runway centerline documented by
 [FiveM-Localizer](https://github.com/Wetter42/FiveM-Localizer).
+
+With **Rival payback** enabled, beating an elite rival can lead to a later
+NPC drive-by out on the road. It only targets the same vehicle you used to
+beat that rival, while you are in it. You can turn **Rival payback** off in the
+Rival Circuit menu.
 
 ## Hitman
 
