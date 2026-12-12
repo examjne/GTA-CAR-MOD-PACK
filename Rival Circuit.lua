@@ -1,105 +1,66 @@
--- Stand Lua script for GTA V Story Mode.
+-- Stand Lua script. Night drag tournaments with local Story Mode NPCs.
 util.require_natives(1681379138)
 
-local venues = {
-    {name = "Sandy Shores Airfield", x = 1436.0, y = 3121.0, z = 40.5, radius = 380, length = 402.3},
-    {name = "LSIA", x = -1336.0, y = -3044.0, z = 13.9, radius = 480, length = 402.3},
-    {name = "Terminal", x = 873.0, y = -3118.0, z = 5.9, radius = 120, length = 200, heading = 90},
-    {name = "Grapeseed", x = 1692.0, y = 4939.0, z = 42.1, radius = 120, length = 200, heading = 55},
-}
-local ranks = {
-    {name = "Street", wins = 0, tune = 8,
-        cars = {"sultan", "futo", "gauntlet", "dominator", "penumbra", "ruiner", "baller", "prairie", "buffalo", "felon"}},
-    {name = "Pro", wins = 2, tune = 18,
-        cars = {"elegy2", "jester", "comet2", "buffalo2", "calico", "remus", "zr350", "euros", "sultan3", "cypher"}},
-    {name = "Elite", wins = 5, tune = 30,
-        cars = {"zentorno", "turismor", "t20", "banshee2", "growler", "jester4", "comet6", "jugular", "komoda", "italigto"}},
-    {name = "Champion", wins = 9, tune = 40,
-        cars = {"vagner", "xa21", "nero", "italigtb", "krieger", "emerus", "thrax", "tempesta", "tigon", "osiris"}},
-}
-local wildcards = {"s95", "ignus", "lm87", "torero2", "weaponizedignus", "virtue", "turismo3",
-    "niobe", "stingertt", "le7b", "entity3", "deveste", "champion", "omnis", "futo2"}
-local paint = {{255, 92, 55}, {63, 181, 245}, {172, 104, 247}, {204, 239, 70}, {240, 239, 228}, {32, 37, 45}}
+-- Sandy Shores 28L/11R centerline, oriented east for the drag strip.
+local CENTER = {x = 1319.28, y = 3146.99, z = 40.55}
+local HEADING, DISTANCE = 285.077, 402.3
+local DX, DY = -math.sin(math.rad(HEADING)), math.cos(math.rad(HEADING))
+local PLAYER_LANE, RIVAL_LANE, FINISH_HALF_WIDTH = -3.65, 3.65, 26
+local OPEN_HOUR, CLOSE_HOUR = 20, 4
+local STAGE_KEY = 0x4A
 local driver_hash = util.joaat("s_m_y_xmech_02")
-local horn_mode = util.joaat("HELDDOWN")
-local wave_dict, wave_clip = "anim@mp_player_intcelebrationfemale@wave", "wave"
-local CHALLENGE_KEY = 0x4A
-local CRUISE_STYLE = 786603
-local DRAG_STYLE = 16777216 | 1 | 2 | 8 | 32
+local spectator_hash = util.joaat("a_m_y_hipster_02")
+local fallback_hash = util.joaat("elegy2")
+local sit_dict, sit_clip = "anim@heists@fleeca_bank@ig_7_jetski_owner", "owner_idle"
+local paint = {{255, 92, 55}, {63, 181, 245}, {172, 104, 247}, {204, 239, 70}, {240, 239, 228}, {32, 37, 45}}
+local car_pools = {
+    {"calico", "remus", "zr350", "jester4", "cypher", "sultan3", "elegy2", "buffalo4"},
+    {"zentorno", "comet6", "jugular", "italigto", "vagner", "xa21", "growler", "thrax"},
+    {"krieger", "emerus", "s95", "ignus", "torero2", "deveste", "virtue", "entity3"},
+    {"lm87", "turismo3", "niobe", "stingertt", "weaponizedignus", "tezeract", "thrax", "champion"},
+}
+local scenarios = {"WORLD_HUMAN_CHEERING", "WORLD_HUMAN_DRINKING", "WORLD_HUMAN_SMOKING", "WORLD_HUMAN_LEANING"}
+local round_names = {[8] = "Quarterfinal", [4] = "Semifinal", [2] = "Final"}
+local player_entry = {name = "You"}
 local white = {r = 0.96, g = 0.97, b = 1, a = 1}
 local orange = {r = 1, g = 0.56, b = 0.28, a = 1}
 local shadow = {r = 0.02, g = 0.02, b = 0.03, a = 0.85}
-local wins, losses, streak, best_streak = 0, 0, 0, 0
-local race, rival, result, result_until
-local blips, next_rival_search = {}, 0
-local max_builds, roaming, wave_requested = false, true, false
-local challenge_held = util.is_key_down(CHALLENGE_KEY)
+local meet, bracket, race, map_blip
+local result, result_until
+local wins, losses, titles, streak = 0, 0, 0, 0
+local chaos, stage_held = false, util.is_key_down(STAGE_KEY)
 local buffers = {}
+
+local function course_point(along, side)
+    local distance = along - 205
+    return {x = CENTER.x + DX * distance + DY * side,
+        y = CENTER.y + DY * distance - DX * side, z = CENTER.z}
+end
+
+local launch = course_point(0, 0)
+local meet_point = course_point(47, 37)
+local finish_line = course_point(DISTANCE, 0)
 
 local function story_mode()
     return not util.is_session_started() and not util.is_session_transition_active()
         and not NETWORK.NETWORK_IS_SESSION_ACTIVE()
 end
 
+local function event_open()
+    local hour = CLOCK.GET_CLOCK_HOURS()
+    return hour >= OPEN_HOUR or hour < CLOSE_HOUR
+end
+
+local function clamp(n, low, high)
+    return math.max(low, math.min(n, high))
+end
+
+local function near(a, b, radius)
+    return (a.x - b.x)^2 + (a.y - b.y)^2 < radius^2 and math.abs(a.z - b.z) < 15
+end
+
 local function exists(handle)
     return handle and handle ~= 0 and ENTITY.DOES_ENTITY_EXIST(handle)
-end
-
-local function buffer(name, size)
-    if not buffers[name] then
-        buffers[name] = memory.alloc(size)
-    end
-    return buffers[name]
-end
-
-local function clamp(value, low, high)
-    return math.max(low, math.min(high, value))
-end
-
-local function heading_delta(target, current)
-    return (target - current + 180) % 360 - 180
-end
-
-local function horizontal_distance(a, b)
-    return math.sqrt((a.x - b.x)^2 + (a.y - b.y)^2)
-end
-
-local function point_along(origin, dx, dy, forward, side)
-    return {x = origin.x + dx * forward + dy * side, y = origin.y + dy * forward - dx * side, z = origin.z}
-end
-
-local function rank_index()
-    for index = #ranks, 1, -1 do
-        if wins >= ranks[index].wins then
-            return index
-        end
-    end
-end
-
-local function nearest_venue(position)
-    local closest, distance = nil, math.huge
-    for _, venue in ipairs(venues) do
-        local range = horizontal_distance(position, venue)
-        if range < venue.radius and math.abs(position.z - venue.z) < 15 and range < distance then
-            closest, distance = venue, range
-        end
-    end
-    return closest
-end
-
-local function label_pin(blip, name)
-    if blip and blip ~= 0 then
-        HUD.SET_BLIP_SPRITE(blip, 38)
-        HUD.SET_BLIP_COLOUR(blip, 17)
-        HUD.BEGIN_TEXT_COMMAND_SET_BLIP_NAME("STRING")
-        HUD.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(name)
-        HUD.END_TEXT_COMMAND_SET_BLIP_NAME(blip)
-    end
-    return blip
-end
-
-local function map_pin(position, name)
-    return label_pin(HUD.ADD_BLIP_FOR_COORD(position.x, position.y, position.z), name)
 end
 
 local function remove_pin(blip)
@@ -108,643 +69,590 @@ local function remove_pin(blip)
     end
 end
 
-local function draw(title, detail)
-    directx.draw_text(0.047, 0.146, title, 0, 0.94, shadow, false)
-    directx.draw_text(0.046, 0.144, title, 0, 0.94, orange, false)
-    directx.draw_text(0.047, 0.186, detail, 0, 0.60, shadow, false)
-    directx.draw_text(0.046, 0.184, detail, 0, 0.60, white, false)
-end
-
-local function release_models(entry)
-    if entry.loading then
-        STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(entry.hash)
-        STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(driver_hash)
-        entry.loading = false
+local function dispose(handle)
+    if exists(handle) then
+        entities.delete_by_handle(handle)
     end
 end
 
-local function delete_entry(entry)
-    if not entry then
-        return
-    end
-    release_models(entry)
-    remove_pin(entry.blip)
-    remove_pin(entry.finish_blip)
-    if exists(entry.driver) then
-        entities.delete_by_handle(entry.driver)
-    end
-    if exists(entry.vehicle) then
-        local occupied = PED.GET_VEHICLE_PED_IS_IN(PLAYER.PLAYER_PED_ID(), false) == entry.vehicle
-        if occupied then
-            VEHICLE.SET_VEHICLE_FULLBEAM(entry.vehicle, false)
-            VEHICLE.SET_VEHICLE_BRAKE(entry.vehicle, false)
-            ENTITY.FREEZE_ENTITY_POSITION(entry.vehicle, false)
-            local handle = buffer("release_vehicle", 4)
-            memory.write_int(handle, entry.vehicle)
-            ENTITY.SET_VEHICLE_AS_NO_LONGER_NEEDED(handle)
-        else
-            entities.delete_by_handle(entry.vehicle)
-        end
-    end
-end
-
-local function choose_car(pool)
-    local start = math.random(#pool)
-    for offset = 0, #pool - 1 do
-        local model = pool[(start + offset - 1) % #pool + 1]
-        local hash = util.joaat(model)
-        if STREAMING.IS_MODEL_IN_CDIMAGE(hash) and VEHICLE.IS_THIS_MODEL_A_CAR(hash) then
-            return model, hash
-        end
-    end
-    return "sultan", util.joaat("sultan")
-end
-
-local function load_rival(venue, now)
-    local index = rank_index()
-    local wild = max_builds or streak >= 3
-    local model, hash = choose_car(wild and wildcards or ranks[index].cars)
-    STREAMING.REQUEST_MODEL(hash)
-    STREAMING.REQUEST_MODEL(driver_hash)
-    return {venue = venue, index = index, model = model, hash = hash, wild = wild, loading = true,
-        deadline = now + 8000, color = paint[math.random(#paint)], trim = paint[math.random(#paint)]}
-end
-
-local function customize(entry)
-    local vehicle, color, trim = entry.vehicle, entry.color, entry.trim
-    local performance = entry.wild and 5 or entry.index
-    VEHICLE.SET_VEHICLE_MOD_KIT(vehicle, 0)
-    for _, slot in ipairs({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 23, 25, 27, 28, 48}) do
-        local count = VEHICLE.GET_NUM_VEHICLE_MODS(vehicle, slot)
-        if count > 0 then
-            VEHICLE.SET_VEHICLE_MOD(vehicle, slot, math.random(0, count - 1), false)
-        end
-    end
-    for _, slot in ipairs({11, 12, 13, 15, 16}) do
-        local count = VEHICLE.GET_NUM_VEHICLE_MODS(vehicle, slot)
-        if count > 0 and performance > 1 then
-            local level = entry.wild and count - 1 or math.min(performance - 2, count - 1)
-            VEHICLE.SET_VEHICLE_MOD(vehicle, slot, level, false)
-        end
-    end
-    VEHICLE.SET_VEHICLE_CUSTOM_PRIMARY_COLOUR(vehicle, color[1], color[2], color[3])
-    VEHICLE.SET_VEHICLE_CUSTOM_SECONDARY_COLOUR(vehicle, trim[1], trim[2], trim[3])
-    VEHICLE.SET_VEHICLE_EXTRA_COLOURS(vehicle, math.random(0, 135), math.random(0, 135))
-    VEHICLE.TOGGLE_VEHICLE_MOD(vehicle, 18, performance >= 2)
-    if performance >= 3 then
-        VEHICLE.TOGGLE_VEHICLE_MOD(vehicle, 22, true)
-        VEHICLE.SET_VEHICLE_NEON_COLOUR(vehicle, trim[1], trim[2], trim[3])
-        for side = 0, 3 do
-            VEHICLE.SET_VEHICLE_NEON_ENABLED(vehicle, side, true)
-        end
-    end
-    local plate = (entry.wild and "WILD" or "RIVAL") .. math.random(10, 99)
-    VEHICLE.SET_VEHICLE_NUMBER_PLATE_TEXT(vehicle, plate)
-    VEHICLE.MODIFY_VEHICLE_TOP_SPEED(vehicle, entry.wild and 48 or ranks[entry.index].tune)
-    VEHICLE.SET_VEHICLE_REDUCE_GRIP(vehicle, false)
-end
-
-local function spawn_rival(entry, position, heading)
-    if not STREAMING.HAS_MODEL_LOADED(entry.hash) or not STREAMING.HAS_MODEL_LOADED(driver_hash) then
-        return false
-    end
-    entry.vehicle = VEHICLE.CREATE_VEHICLE(entry.hash, position.x, position.y, position.z, heading, false, true, false)
-    if entry.vehicle == 0 then
-        release_models(entry)
-        return false
-    end
-    entry.driver = PED.CREATE_PED_INSIDE_VEHICLE(entry.vehicle, 26, driver_hash, -1, false, true)
-    release_models(entry)
-    if entry.driver == 0 then
-        return false
-    end
-    VEHICLE.SET_VEHICLE_ON_GROUND_PROPERLY(entry.vehicle, 5.0)
-    customize(entry)
-    VEHICLE.SET_VEHICLE_ENGINE_ON(entry.vehicle, true, true, false)
-    PED.SET_PED_KEEP_TASK(entry.driver, true)
-    PED.SET_DRIVER_ABILITY(entry.driver, 1.0)
-    PED.SET_DRIVER_AGGRESSIVENESS(entry.driver, 0.12)
-    return true
-end
-
-local function rival_available(entry)
-    return entry and not entry.loading and exists(entry.vehicle) and exists(entry.driver)
-        and not ENTITY.IS_ENTITY_DEAD(entry.driver, false)
-        and VEHICLE.GET_PED_IN_VEHICLE_SEAT(entry.vehicle, -1, false) == entry.driver
-        and VEHICLE.IS_VEHICLE_DRIVEABLE(entry.vehicle, false)
-end
-
-local function finish_race(message, win)
-    if win then
-        wins, streak = wins + 1, streak + 1
-        best_streak = math.max(streak, best_streak)
-    elseif win == false then
-        losses, streak = losses + 1, 0
-    end
-    delete_entry(race)
-    race = nil
-    local now = util.current_time_millis()
-    result, result_until = message, now + 4800
-    next_rival_search = now + 8000
-    util.toast(message)
-end
-
-local function stage_opponent(now)
-    remove_pin(race.blip)
-    race.blip = nil
-    VEHICLE.SET_VEHICLE_FULLBEAM(race.vehicle, false)
-    ENTITY.FREEZE_ENTITY_POSITION(race.vehicle, true)
-    race.go_at = now + 3300
-    race.destination = point_along(race.start, race.dx, race.dy, race.venue.length + 18, race.lane_offset)
-    race.finish_blip = map_pin(point_along(race.start, race.dx, race.dy, race.venue.length, 0), "Drag finish")
-end
-
-local function lane_available(position, parked)
-    if parked then
-        local parked_position = ENTITY.GET_ENTITY_COORDS(parked.vehicle, false)
-        if horizontal_distance(position, parked_position) < 2.2 and math.abs(position.z - parked_position.z) < 2 then
-            return true
-        end
-    end
-    return not VEHICLE.IS_ANY_VEHICLE_NEAR_POINT(position.x, position.y, position.z, 2.35)
-end
-
-local function read_road_node(sample, index)
-    local coords = buffer("road_pos", 24)
-    local direction = buffer("road_heading", 4)
-    local lanes = buffer("road_lanes", 4)
-    if PATHFIND.GET_NTH_CLOSEST_VEHICLE_NODE_WITH_HEADING(sample.x, sample.y, sample.z, index,
-        coords, direction, lanes, 0, 3.0, 6.0) then
-        return memory.read_vector3(coords), memory.read_float(direction), memory.read_int(lanes)
-    end
-end
-
-local function road_course(start, dx, dy, heading, vehicle, parked)
-    for _, length in ipairs({220, 145}) do
-        for _, side in ipairs({3.9, -3.9, 5.0, -5.0}) do
-            local lane = point_along(start, dx, dy, 0, side)
-            if lane_available(lane, parked) then
-                local clear = true
-                for _, fraction in ipairs({0, 0.2, 0.45, 0.7, 1}) do
-                    local left = point_along(start, dx, dy, length * fraction, 0)
-                    local right = point_along(start, dx, dy, length * fraction, side)
-                    local node, direction = read_road_node(right, 1)
-                    local confirmed_wrong_way = node and horizontal_distance(node, right) < 2.7
-                        and math.abs(node.z - right.z) < 4 and math.abs(heading_delta(direction, heading)) > 95
-                    if confirmed_wrong_way or not PATHFIND.IS_POINT_ON_ROAD(left.x, left.y, left.z, vehicle)
-                        or not PATHFIND.IS_POINT_ON_ROAD(right.x, right.y, right.z, vehicle) then
-                        clear = false
-                        break
-                    end
-                end
-                if clear then
-                    return {name = "Road challenge", length = length}, lane, side
-                end
-            end
-        end
-    end
+local function buffer(name, size)
+    if not buffers[name] then buffers[name] = memory.alloc(size) end
+    return buffers[name]
 end
 
 local function driver_car(ped)
-    local vehicle = PED.GET_VEHICLE_PED_IS_IN(ped, false)
-    if vehicle ~= 0 and VEHICLE.GET_PED_IN_VEHICLE_SEAT(vehicle, -1, false) == ped
-        and VEHICLE.IS_THIS_MODEL_A_CAR(ENTITY.GET_ENTITY_MODEL(vehicle)) then
-        return vehicle
+    local car = PED.GET_VEHICLE_PED_IS_IN(ped, false)
+    if car ~= 0 and VEHICLE.GET_PED_IN_VEHICLE_SEAT(car, -1, false) == ped
+        and VEHICLE.IS_THIS_MODEL_A_CAR(ENTITY.GET_ENTITY_MODEL(car)) then
+        return car
     end
     return 0
 end
 
-local function begin_race(vehicle, venue, parked, now)
-    local position = ENTITY.GET_ENTITY_COORDS(vehicle, false)
-    local heading = ENTITY.GET_ENTITY_HEADING(vehicle)
-    local angle = math.rad(heading)
-    local dx, dy = -math.sin(angle), math.cos(angle)
-    local lane, side
-    if venue then
-        side = 4.8
-        lane = point_along(position, dx, dy, 0, side)
-        if not lane_available(lane, parked) then
-            side = -side
-            lane = point_along(position, dx, dy, 0, side)
-        end
-        if not lane_available(lane, parked) then
-            return false, "Leave room for the other car beside you."
-        end
-    else
-        venue, lane, side = road_course(position, dx, dy, heading, vehicle, parked)
-        if not venue then
-            return false, "Use a wider, straighter stretch of road."
-        end
+local function map_pin(position, name, colour)
+    local blip = HUD.ADD_BLIP_FOR_COORD(position.x, position.y, position.z)
+    if blip ~= 0 then
+        HUD.SET_BLIP_SPRITE(blip, 38)
+        HUD.SET_BLIP_COLOUR(blip, colour)
+        HUD.BEGIN_TEXT_COMMAND_SET_BLIP_NAME("STRING")
+        HUD.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(name)
+        HUD.END_TEXT_COMMAND_SET_BLIP_NAME(blip)
     end
-
-    if parked then
-        race = parked
-    else
-        delete_entry(rival)
-        race = load_rival(venue, now)
-    end
-    rival = nil
-    race.venue, race.player, race.start, race.heading = venue, vehicle, position, heading
-    race.dx, race.dy, race.lane_offset, race.lane = dx, dy, side, lane
-    if parked then
-        ENTITY.SET_ENTITY_COORDS_NO_OFFSET(race.vehicle, lane.x, lane.y, lane.z, false, false, false)
-        ENTITY.SET_ENTITY_HEADING(race.vehicle, heading)
-        VEHICLE.SET_VEHICLE_ON_GROUND_PROPERLY(race.vehicle, 5.0)
-        stage_opponent(now)
-    end
-    return true
+    return blip
 end
 
-local function challenge()
-    if not story_mode() or race then
-        return
-    end
-    local ped = PLAYER.PLAYER_PED_ID()
-    local vehicle = driver_car(ped)
-    if vehicle == 0 then
-        util.toast("Get in the driver's seat of a car to race.")
-        return
-    end
-    local now = util.current_time_millis()
-    local position = ENTITY.GET_ENTITY_COORDS(vehicle, false)
-    local venue = nearest_venue(position)
-    local parked
-    if rival_available(rival) and rival.vehicle ~= vehicle then
-        local other = ENTITY.GET_ENTITY_COORDS(rival.vehicle, false)
-        if horizontal_distance(position, other) < 65 and math.abs(position.z - other.z) < 7 then
-            parked = rival
+local function draw(title, detail)
+    directx.draw_text(0.047, 0.146, title, 0, 0.94, shadow, false)
+    directx.draw_text(0.046, 0.144, title, 0, 0.94, orange, false)
+    directx.draw_text(0.047, 0.186, detail, 0, 0.61, shadow, false)
+    directx.draw_text(0.046, 0.184, detail, 0, 0.61, white, false)
+end
+
+local function draw_gate()
+    -- A wide finish gate makes the finish visible even without the minimap.
+    GRAPHICS.DRAW_MARKER(1, finish_line.x, finish_line.y, finish_line.z - 0.25,
+        0, 0, 0, 0, 0, HEADING, FINISH_HALF_WIDTH * 2, 2.0, 0.32,
+        255, 122, 38, 135, false, false, 2, false, nil, nil, false)
+end
+
+local function choose_entry(index, tier)
+    local pool = car_pools[tier]
+    local first = math.random(#pool)
+    local model, hash = "elegy2", fallback_hash
+    for offset = 0, #pool - 1 do
+        local candidate = pool[(first + offset - 1) % #pool + 1]
+        local candidate_hash = util.joaat(candidate)
+        if STREAMING.IS_MODEL_IN_CDIMAGE(candidate_hash) and VEHICLE.IS_THIS_MODEL_A_CAR(candidate_hash) then
+            model, hash = candidate, candidate_hash
+            break
         end
     end
-    if parked and not venue then
-        parked.accepted_until, parked.retry_at = now + 36000, now
-        parked.stage_hint = nil
-        TASK.SET_DRIVE_TASK_CRUISE_SPEED(parked.driver, 8.0)
-        util.toast("Challenge accepted. Slow down and stop on a clear straight.")
-        return
-    end
-    if not venue then
-        util.toast("Wait for a nearby rival or go to a Rival Circuit map marker.")
-        return
-    end
-    if ENTITY.GET_ENTITY_SPEED(vehicle) > 1 then
-        util.toast("Stop and aim down a clear straight before staging.")
-        return
-    end
-    local started, reason = begin_race(vehicle, venue, parked, now)
-    if not started then
-        util.toast(reason)
-    end
+    return {index = index, tier = tier, name = model:upper(), hash = hash,
+        color = paint[math.random(#paint)], trim = paint[math.random(#paint)],
+        plate = ("ND%02d%02d"):format(index, math.random(10, 99)), style = math.random(1000)}
 end
 
-local function progress(entry, position)
-    local x, y = position.x - entry.start.x, position.y - entry.start.y
-    return x * entry.dx + y * entry.dy, x * entry.dy - y * entry.dx
-end
-
-local function drive_to_finish(entry, speed)
-    local destination = entry.destination
-    TASK.TASK_VEHICLE_DRIVE_TO_COORD(entry.driver, entry.vehicle, destination.x, destination.y, destination.z,
-        speed, 0, entry.hash, DRAG_STYLE, 2.5, 250.0)
-    TASK.SET_DRIVE_TASK_MAX_CRUISE_SPEED(entry.driver, entry.cruise)
-end
-
-local function check_ahead(entry, position, speed, now)
-    if entry.probe then
-        local hit = buffer("probe_hit", 4)
-        local status = SHAPETEST.GET_SHAPE_TEST_RESULT(entry.probe, hit,
-            buffer("probe_end", 24), buffer("probe_normal", 24), buffer("probe_entity", 4))
-        if status ~= 1 then
-            entry.probe = nil
-            entry.obstacle = status == 2 and memory.read_int(hit) ~= 0
+local function tune_car(car, entry)
+    local color, trim = entry.color, entry.trim
+    local max_build = entry.tier >= 3
+    VEHICLE.SET_VEHICLE_MOD_KIT(car, 0)
+    for _, slot in ipairs({0, 1, 2, 3, 4, 7, 8, 10, 23, 48}) do
+        local count = VEHICLE.GET_NUM_VEHICLE_MODS(car, slot)
+        if count > 0 then
+            VEHICLE.SET_VEHICLE_MOD(car, slot, (entry.style + slot * 7) % count, false)
         end
     end
-    if not entry.probe and now >= (entry.next_probe or 0) then
-        local heading = ENTITY.GET_ENTITY_FORWARD_VECTOR(entry.vehicle)
-        local distance = clamp(11 + speed * 0.85, 14, 49)
-        local handle = SHAPETEST.START_SHAPE_TEST_CAPSULE(
-            position.x + heading.x * 3.2, position.y + heading.y * 3.2, position.z + 0.72,
-            position.x + heading.x * distance, position.y + heading.y * distance, position.z + 0.72,
-            0.85, 2 | 4 | 16, entry.vehicle, 7)
-        entry.probe = handle ~= 0 and handle or nil
-        entry.next_probe = now + 110
+    for _, slot in ipairs({11, 12, 13, 15, 16}) do
+        local count = VEHICLE.GET_NUM_VEHICLE_MODS(car, slot)
+        if count > 0 then
+            VEHICLE.SET_VEHICLE_MOD(car, slot, max_build and count - 1 or math.min(entry.tier - 1, count - 1), false)
+        end
     end
-    return entry.obstacle
+    VEHICLE.TOGGLE_VEHICLE_MOD(car, 18, true)
+    VEHICLE.TOGGLE_VEHICLE_MOD(car, 22, true)
+    VEHICLE.SET_VEHICLE_CUSTOM_PRIMARY_COLOUR(car, color[1], color[2], color[3])
+    VEHICLE.SET_VEHICLE_CUSTOM_SECONDARY_COLOUR(car, trim[1], trim[2], trim[3])
+    VEHICLE.SET_VEHICLE_NEON_COLOUR(car, trim[1], trim[2], trim[3])
+    for side = 0, 3 do
+        VEHICLE.SET_VEHICLE_NEON_ENABLED(car, side, true)
+    end
+    VEHICLE.SET_VEHICLE_NUMBER_PLATE_TEXT(car, entry.plate)
 end
 
-local function control_opponent(now, position, along, lateral)
-    local vehicle, driver = race.vehicle, race.driver
-    local speed = ENTITY.GET_ENTITY_SPEED(vehicle)
-    local error = lateral - race.lane_offset
-    local correction = math.deg(math.atan(error, 12 + speed * 0.75))
-    local heading = ENTITY.GET_ENTITY_HEADING(vehicle)
-    local yaw = heading_delta(race.heading + correction, heading)
-    local velocity = ENTITY.GET_ENTITY_SPEED_VECTOR(vehicle, false)
-    local sideways = velocity.x * race.dy - velocity.y * race.dx
-    local obstacle = check_ahead(race, position, speed, now)
-    local brake = obstacle == true
-    if race.braking ~= brake then
-        VEHICLE.SET_VEHICLE_BRAKE(vehicle, brake)
-        race.braking = brake
+local function make_car(entry, position, heading)
+    local car = VEHICLE.CREATE_VEHICLE(entry.hash, position.x, position.y, position.z + 0.2,
+        heading, false, true, false)
+    if car ~= 0 then
+        VEHICLE.SET_VEHICLE_ON_GROUND_PROPERLY(car, 5.0)
+        tune_car(car, entry)
     end
-
-    -- Keep the rival in its lane. Leave obstacle avoidance to the game while braking.
-    if not brake and VEHICLE.IS_VEHICLE_ON_ALL_WHEELS(vehicle) then
-        local steer = yaw * 0.021 + sideways * 0.024
-        local authority = clamp(0.5 - speed * 0.005, 0.21, 0.50)
-        VEHICLE.SET_VEHICLE_STEER_BIAS(vehicle, clamp(steer, -authority, authority))
-    end
-    local bend = math.abs(yaw) * 0.014 + math.abs(error) * 0.12
-    local target = brake and 0.5 or race.cruise * clamp(1 - bend, 0.24, 1)
-    if not race.last_target or math.abs(target - race.last_target) >= 1.0 then
-        TASK.SET_DRIVE_TASK_CRUISE_SPEED(driver, target)
-        race.last_target = target
-    end
-
-    if along > (race.last_progress or -1) + 1 then
-        race.last_progress, race.stalled_since = along, now
-    end
-    if now - race.stalled_since >= 2000 and speed < 1.5 and not brake and race.retries < 2 then
-        race.retries = race.retries + 1
-        race.stalled_since = now
-        drive_to_finish(race, target)
-    end
-    return now - race.stalled_since < (brake and 6200 or 4700)
+    return car
 end
 
-local function update_race(ped, now)
-    if not exists(race.player) or ENTITY.IS_ENTITY_DEAD(ped, false)
-        or VEHICLE.GET_PED_IN_VEHICLE_SEAT(race.player, -1, false) ~= ped then
-        finish_race("Race cancelled. You left the driver seat.")
-        return
-    end
-    local driven, lane = progress(race, ENTITY.GET_ENTITY_COORDS(race.player, false))
-    if race.loading then
-        if now >= race.deadline then
-            finish_race("The opponent's model did not load. Try another race.")
-        elseif spawn_rival(race, race.lane, race.heading) then
-            stage_opponent(now)
-        elseif not race.loading then
-            finish_race("Couldn't stage the opponent. Try a clear space.")
-        else
-            draw("STAGING", "Keep your car still.")
-        end
-        return
-    end
-
-    if not rival_available(race)
-        or race.rival_health and VEHICLE.GET_VEHICLE_BODY_HEALTH(race.vehicle) < race.rival_health - 150 then
-        finish_race("Opponent wrecked. No win awarded.")
-        return
-    end
-    if not race.launched then
-        if driven > 3 or driven < -5 or math.abs(lane) > 5 then
-            finish_race("False start. Wait for GO.", false)
-        elseif now < race.go_at then
-            local opponent = race.wild and "MAX BUILD" or ranks[race.index].name
-            draw(tostring(math.ceil((race.go_at - now) / 1000)), race.model:upper() .. "  /  " .. opponent)
-        else
-            race.launched, race.ends_at = now, now + 45000
-            race.rival_health = VEHICLE.GET_VEHICLE_BODY_HEALTH(race.vehicle)
-            race.stalled_since, race.retries = now, 0
-            local estimated = VEHICLE.GET_VEHICLE_ESTIMATED_MAX_SPEED(race.vehicle)
-            race.cruise = clamp(estimated, 28, race.wild and 68 or 45 + race.index * 5)
-            ENTITY.FREEZE_ENTITY_POSITION(race.vehicle, false)
-            drive_to_finish(race, race.cruise)
-        end
-        return
-    end
-
-    local position = ENTITY.GET_ENTITY_COORDS(race.vehicle, false)
-    local rival_distance, rival_lane = progress(race, position)
-    if math.abs(lane) > 17 or driven < -12 then
-        finish_race("You left the drag strip.", false)
-    elseif math.abs(rival_lane - race.lane_offset) > 15 then
-        finish_race("The rival lost the lane. Race void.")
-    elseif driven >= race.venue.length or rival_distance >= race.venue.length then
-        local beat_rival = driven >= race.venue.length and driven >= rival_distance
-        local elapsed = (now - race.launched) / 1000
-        finish_race(("%s  %.2f s"):format(beat_rival and "Drag win" or "Rival wins", elapsed), beat_rival)
-    elseif now >= race.ends_at then
-        finish_race("Time ran out.", false)
-    elseif not control_opponent(now, position, rival_distance, rival_lane) then
-        finish_race("The rival's lane is blocked. Race void.")
-    else
-        local text = now - race.launched < 900 and "GO" or ("%.2f s"):format((now - race.launched) / 1000)
-        draw(text, ("%d / %d m   |   Rival %d m"):format(math.max(0, math.floor(driven)),
-            math.floor(race.venue.length), math.max(0, math.floor(rival_distance))))
+local function request_model(hash)
+    if not meet.models[hash] then
+        STREAMING.REQUEST_MODEL(hash)
+        meet.models[hash] = true
     end
 end
 
-local function find_road_spawn(car, position)
-    local forward = ENTITY.GET_ENTITY_FORWARD_VECTOR(car)
-    local heading = ENTITY.GET_ENTITY_HEADING(car)
-    local distance = clamp(32 + ENTITY.GET_ENTITY_SPEED(car) * 2.2, 58, 108)
-    for _, offset in ipairs({distance, distance + 22, distance - 20}) do
-        local sample = point_along(position, forward.x, forward.y, offset, 0)
-        for index = 1, 3 do
-            local node, node_heading, lanes = read_road_node(sample, index)
-            if node then
-                local range = horizontal_distance(node, position)
-                if range > 35 and range < 150 and math.abs(node.z - position.z) < 9
-                    and math.abs(heading_delta(node_heading, heading)) < 62
-                    and not VEHICLE.IS_ANY_VEHICLE_NEAR_POINT(node.x, node.y, node.z, 4.5) then
-                    return {x = node.x, y = node.y, z = node.z, heading = node_heading,
-                        highway = lanes >= 4}
+local function open_meet(now)
+    meet = {entrants = {}, slots = {}, models = {}, next_slot = 1, next_spawn = now,
+        spawn_deadline = now + 11000}
+    local raise = (chaos or titles > 0 or streak >= 3) and 1 or 0
+    for index, tier in ipairs({2, 2, 2, 3, 3, 4, 4}) do
+        local entry = choose_entry(index, math.min(4, tier + raise))
+        meet.entrants[index] = entry
+        request_model(entry.hash)
+    end
+    request_model(fallback_hash)
+    request_model(driver_hash)
+    request_model(spectator_hash)
+    STREAMING.REQUEST_ANIM_DICT(sit_dict)
+end
+
+local function new_spectator(position, heading, model)
+    local ped = PED.CREATE_PED(26, model, position.x, position.y, position.z, heading, false, true)
+    if ped ~= 0 then
+        PED.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, true)
+    end
+    return ped
+end
+
+local function spawn_slot(index, entry)
+    local position = course_point(18 + (index - 1) * 9, 37)
+    local heading = (HEADING + 180) % 360
+    local slot = {spectators = {}}
+    meet.slots[index] = slot
+    if not entry.taken and not VEHICLE.IS_ANY_VEHICLE_NEAR_POINT(position.x, position.y, position.z, 2.8) then
+        slot.car = make_car(entry, position, heading)
+        if exists(slot.car) then
+            ENTITY.FREEZE_ENTITY_POSITION(slot.car, true)
+            VEHICLE.SET_VEHICLE_DOORS_LOCKED(slot.car, 2)
+            VEHICLE.SET_VEHICLE_LIGHTS(slot.car, 2)
+            if STREAMING.HAS_ANIM_DICT_LOADED(sit_dict) then
+                local hood = ENTITY.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(slot.car, 0, 1.15, 0.73)
+                slot.perched = new_spectator(hood, heading, driver_hash)
+                if slot.perched ~= 0 then
+                    ENTITY.SET_ENTITY_COLLISION(slot.perched, false, false)
+                    ENTITY.FREEZE_ENTITY_POSITION(slot.perched, true)
+                    TASK.TASK_PLAY_ANIM(slot.perched, sit_dict, sit_clip, 4.0, -4.0, -1, 1, 1.0, false, false, false)
                 end
             end
         end
     end
-end
 
-local function signal(entry, now)
-    if now < (entry.next_signal or 0) then
-        return
-    end
-    entry.next_signal, entry.flash_until = now + 6500, now + 400
-    VEHICLE.START_VEHICLE_HORN(entry.vehicle, 330, horn_mode, false)
-    VEHICLE.SET_VEHICLE_FULLBEAM(entry.vehicle, true)
-    if not wave_requested then
-        STREAMING.REQUEST_ANIM_DICT(wave_dict)
-        wave_requested = true
-    end
-    if STREAMING.HAS_ANIM_DICT_LOADED(wave_dict) then
-        TASK.TASK_PLAY_ANIM(entry.driver, wave_dict, wave_clip, 5.0, -5.0, 1300, 48, 1.0, false, false, false)
+    for spectator = 1, 2 do
+        local spot = course_point(18 + (index - 1) * 9 + (spectator == 1 and -2.4 or 2.4), 32 + spectator)
+        local model = STREAMING.HAS_MODEL_LOADED(spectator_hash) and spectator_hash or driver_hash
+        local ped = new_spectator(spot, (HEADING - 90) % 360, model)
+        if ped ~= 0 then
+            slot.spectators[#slot.spectators + 1] = ped
+            local scenario = scenarios[(index + spectator - 2) % #scenarios + 1]
+            TASK.TASK_START_SCENARIO_IN_PLACE(ped, scenario, 0, true)
+        end
     end
 end
 
-local function retire_rival(now)
-    delete_entry(rival)
-    rival = nil
-    next_rival_search = now + math.random(9000, 18000)
+local function update_meet(now)
+    if now < meet.next_spawn or meet.next_slot > #meet.entrants then
+        return
+    end
+    local index = meet.next_slot
+    local entry = meet.entrants[index]
+    if not STREAMING.HAS_MODEL_LOADED(entry.hash) and now >= meet.spawn_deadline then
+        entry.hash, entry.name = fallback_hash, "ELEGY2"
+    end
+    if STREAMING.HAS_MODEL_LOADED(entry.hash) and STREAMING.HAS_MODEL_LOADED(driver_hash) then
+        spawn_slot(index, entry)
+    elseif now < meet.spawn_deadline then
+        return
+    end
+    meet.next_slot, meet.next_spawn = index + 1, now + 220
 end
 
-local function spawn_encounter(now)
-    local entry = rival
-    local origin = entry.road or entry.venue
-    if now >= entry.deadline then
-        retire_rival(now)
-        return
+local function take_car(entry)
+    local slot = meet.slots[entry.index]
+    entry.taken = true
+    if not slot then return nil end
+    dispose(slot.perched)
+    slot.perched = nil
+    local car = slot.car
+    slot.car = nil
+    if car == race.player then
+        ENTITY.FREEZE_ENTITY_POSITION(car, false)
+        VEHICLE.SET_VEHICLE_DOORS_LOCKED(car, 1)
+        VEHICLE.SET_VEHICLE_LIGHTS(car, 0)
+        return nil
     end
-    if entry.road and VEHICLE.IS_ANY_VEHICLE_NEAR_POINT(origin.x, origin.y, origin.z, 4.0) then
-        return
-    end
-    if not spawn_rival(entry, origin, origin.heading) then
-        if not entry.loading then retire_rival(now) end
-        return
-    end
-    entry.despawn_at = now + 90000
-    entry.blip = label_pin(HUD.ADD_BLIP_FOR_ENTITY(entry.vehicle), entry.road and "Roaming rival" or "Parked rival")
-    if entry.road then
-        local cruise = entry.road.highway and 21.0 or 13.0
-        VEHICLE.SET_VEHICLE_FORWARD_SPEED(entry.vehicle, cruise * 0.6)
-        TASK.TASK_VEHICLE_DRIVE_WANDER(entry.driver, entry.vehicle, cruise, CRUISE_STYLE)
-    end
+    return car
 end
 
-local function update_encounter(position, car, now)
-    if rival then
-        if rival.loading then
-            local origin = rival.road or rival.venue
-            if horizontal_distance(position, origin) > 175 then
-                retire_rival(now)
-            else
-                spawn_encounter(now)
-            end
-            return
-        end
-        if not rival_available(rival) or now >= rival.despawn_at then
-            retire_rival(now)
-            return
-        end
+local function clear_race()
+    if not race then return end
+    dispose(race.driver)
+    dispose(race.opponent)
+    remove_pin(race.blip)
+    race = nil
+end
 
-        local other = ENTITY.GET_ENTITY_COORDS(rival.vehicle, false)
-        local range = horizontal_distance(position, other)
-        if rival.flash_until and now >= rival.flash_until then
-            VEHICLE.SET_VEHICLE_FULLBEAM(rival.vehicle, false)
-            rival.flash_until = nil
-        end
-        if range > (rival.accepted_until and 310 or 190) then
-            retire_rival(now)
-        elseif rival.accepted_until then
-            if now >= rival.accepted_until then
-                util.toast("The rival moved on. Watch for another challenge.")
-                retire_rival(now)
-            elseif car ~= 0 and range < 120 and math.abs(position.z - other.z) < 7
-                and ENTITY.GET_ENTITY_SPEED(car) <= 1 and now >= rival.retry_at then
-                local entry = rival
-                entry.retry_at = now + 1200
-                local started, reason = begin_race(car, nil, entry, now)
-                if not started then entry.stage_hint = reason end
-            else
-                draw("RIVAL CHALLENGE", rival.stage_hint or "Stop on a clear straight to stage.")
-            end
-        elseif car ~= 0 and range < 48 and math.abs(position.z - other.z) < 7 then
-            signal(rival, now)
-            draw(rival.road and "RIVAL SIGNALING" or "RIVAL NEARBY",
-                rival.model:upper() .. "  /  Press J to challenge")
-        end
-        return
+local function close_meet()
+    clear_race()
+    if not meet then return end
+    for _, slot in pairs(meet.slots) do
+        dispose(slot.perched)
+        for _, spectator in ipairs(slot.spectators) do dispose(spectator) end
+        dispose(slot.car)
     end
-
-    if now < next_rival_search then
-        return
-    end
-    next_rival_search = now + 1400
-    for _, venue in ipairs(venues) do
-        if venue.heading and horizontal_distance(position, venue) < 85 and math.abs(position.z - venue.z) < 10 then
-            rival = load_rival(venue, now)
-            return
-        end
-    end
-    if roaming and car ~= 0 and ENTITY.GET_ENTITY_SPEED(car) >= 5 then
-        local road = find_road_spawn(car, position)
-        if road then
-            rival = load_rival(nil, now)
-            rival.road = road
-        end
-    end
+    for hash in pairs(meet.models) do STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(hash) end
+    STREAMING.REMOVE_ANIM_DICT(sit_dict)
+    meet = nil
 end
 
 local function cleanup()
-    delete_entry(race)
-    delete_entry(rival)
-    race, rival, result = nil, nil, nil
-    for _, blip in ipairs(blips) do
-        remove_pin(blip)
-    end
-    blips = {}
-    if wave_requested then
-        STREAMING.REMOVE_ANIM_DICT(wave_dict)
-        wave_requested = false
+    close_meet()
+    remove_pin(map_blip)
+    map_blip, bracket, result = nil, nil, nil
+end
+
+local function find_opponent()
+    for index = 1, #bracket, 2 do
+        if bracket[index] == player_entry then
+            return bracket[index + 1]
+        elseif bracket[index + 1] == player_entry then
+            return bracket[index]
+        end
     end
 end
 
-local root = menu.list(menu.my_root(), "Rival Circuit", {}, "Story Mode drag races and roaming rivals")
-menu.action(root, "Stage drag race", {"rivalstage"}, "Challenge a nearby rival or stage at a marked venue. Default: J.", challenge)
-menu.action(root, "Look for a rival", {"rivalfind"}, "Check the road ahead for a roaming rival.", function()
-    if not story_mode() or race or rival then
+local function advance_bracket()
+    local next_round = {}
+    for index = 1, #bracket, 2 do
+        local a, b = bracket[index], bracket[index + 1]
+        local winner
+        if a == player_entry or b == player_entry then
+            winner = player_entry
+        else
+            local a_time = 15.0 - a.tier * 0.7 + math.random() * 1.45
+            local b_time = 15.0 - b.tier * 0.7 + math.random() * 1.45
+            winner = a_time < b_time and a or b
+        end
+        next_round[#next_round + 1] = winner
+    end
+    bracket = next_round
+end
+
+local function announce(message)
+    result, result_until = message, util.current_time_millis() + 5000
+    util.toast(message)
+end
+
+local function race_result(win, elapsed, reason)
+    local round = round_names[#bracket]
+    clear_race()
+    if win then
+        wins, streak = wins + 1, streak + 1
+        if #bracket == 2 then
+            titles = titles + 1
+            bracket = nil
+            announce(("TOURNAMENT WON  |  Final %.2f s"):format(elapsed))
+        else
+            advance_bracket()
+            announce(("%s won  %.2f s  |  Next: %s"):format(round, elapsed, find_opponent().name))
+        end
+    else
+        losses, streak = losses + 1, 0
+        bracket = nil
+        announce(reason or ("%s lost. Eliminated from this tournament."):format(round))
+    end
+end
+
+local function move_car(car, position)
+    ENTITY.SET_ENTITY_COORDS_NO_OFFSET(car, position.x, position.y, position.z + 0.15, false, false, false)
+    ENTITY.SET_ENTITY_HEADING(car, HEADING)
+    VEHICLE.SET_VEHICLE_ON_GROUND_PROPERLY(car, 5.0)
+    ENTITY.SET_ENTITY_VELOCITY(car, 0, 0, 0)
+end
+
+local function enter_heat()
+    if not story_mode() or race then return end
+    local ped = PLAYER.PLAYER_PED_ID()
+    local car = driver_car(ped)
+    local position = ENTITY.GET_ENTITY_COORDS(ped, false)
+    if not near(position, launch, 115) then
+        util.toast("Go to the Night Drags marker at Sandy Shores Airfield.")
         return
     end
-    if not roaming then
-        util.toast("Enable Roaming rivals to find road challenges.")
+    if not bracket and not event_open() then
+        util.toast("The Night Drags open at 20:00 and close at 04:00 in GTA time.")
         return
     end
-    next_rival_search = 0
-    util.toast("Looking for a rival. Keep driving.")
-end)
-menu.action(root, "Cancel race", {"rivalcancel"}, "Remove the staged opponent and finish marker.", function()
+    if car == 0 or ENTITY.GET_ENTITY_SPEED(car) > 1 then
+        util.toast("Bring a car and stop in the driver seat near staging.")
+        return
+    end
+    local now = util.current_time_millis()
+    if not meet then open_meet(now) end
+    if not bracket then
+        bracket = {player_entry}
+        for _, entry in ipairs(meet.entrants) do bracket[#bracket + 1] = entry end
+    end
+    race = {player = car, entry = find_opponent(), deadline = now + 8500}
+end
+
+local function stage_heat(now)
+    local entry = race.entry
+    if not STREAMING.HAS_MODEL_LOADED(entry.hash) and now + 3000 >= race.deadline then
+        entry.hash, entry.name = fallback_hash, "ELEGY2"
+    end
+    if now >= race.deadline then
+        clear_race()
+        announce("Opponent model didn't load. Select Stage next heat to retry.")
+        return
+    end
+    if not STREAMING.HAS_MODEL_LOADED(entry.hash) or not STREAMING.HAS_MODEL_LOADED(driver_hash) then
+        draw("STAGING", "Loading your opponent.")
+        return
+    end
+
+    local lane = course_point(0, RIVAL_LANE)
+    local player_lane = course_point(0, PLAYER_LANE)
+    local position = ENTITY.GET_ENTITY_COORDS(race.player, false)
+    if not near(position, launch, 115) or ENTITY.GET_ENTITY_SPEED(race.player) > 2 then
+        clear_race()
+        announce("Stop near the grid to stage this heat again.")
+        return
+    end
+    if VEHICLE.IS_ANY_VEHICLE_NEAR_POINT(lane.x, lane.y, lane.z, 2.6)
+        or (not near(position, player_lane, 3.0)
+            and VEHICLE.IS_ANY_VEHICLE_NEAR_POINT(player_lane.x, player_lane.y, player_lane.z, 2.6)) then
+        draw("GRID BLOCKED", "Wait for traffic to clear the starting line.")
+        return
+    end
+
+    local car = take_car(entry)
+    if not exists(car) then car = make_car(entry, lane, HEADING) end
+    race.opponent = car
+    if exists(car) then
+        ENTITY.FREEZE_ENTITY_POSITION(car, false)
+        VEHICLE.SET_VEHICLE_DOORS_LOCKED(car, 1)
+        move_car(car, lane)
+        race.driver = PED.CREATE_PED_INSIDE_VEHICLE(car, 26, driver_hash, -1, false, true)
+    end
+    if not exists(race.driver) then
+        clear_race()
+        announce("Couldn't stage the opponent. Select Stage next heat to retry.")
+        return
+    end
+
+    move_car(race.player, player_lane)
+    PED.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(race.driver, true)
+    VEHICLE.SET_VEHICLE_ENGINE_ON(car, true, true, false)
+    VEHICLE.SET_VEHICLE_HANDBRAKE(car, true)
+    race.body = VEHICLE.GET_VEHICLE_BODY_HEALTH(car)
+    race.go_at = now + 3300
+    race.top_speed = clamp(VEHICLE.GET_VEHICLE_ESTIMATED_MAX_SPEED(car) * 1.06, 39, 50 + entry.tier * 4)
+    race.acceleration = 7.7 + entry.tier * 0.75 + (entry.style % 5) * 0.12
+    race.blip = map_pin(finish_line, "Night Drags finish", 17)
+end
+
+local function score(car)
+    local position = ENTITY.GET_ENTITY_COORDS(car, false)
+    local x, y = position.x - launch.x, position.y - launch.y
+    return x * DX + y * DY, x * DY - y * DX, position
+end
+
+local function blocked_ahead(car, position, speed, now)
+    if race.probe then
+        local hit = buffer("hit", 4)
+        local status = SHAPETEST.GET_SHAPE_TEST_RESULT(race.probe, hit,
+            buffer("hit_pos", 24), buffer("normal", 24), buffer("hit_entity", 4))
+        if status ~= 1 then
+            race.probe = nil
+            race.obstacle = status == 2 and memory.read_int(hit) ~= 0
+        end
+    end
+    if not race.probe and now >= (race.next_probe or 0) then
+        local reach = clamp(9 + speed * 0.65, 11, 43)
+        local start = {x = position.x + DX * 3.6, y = position.y + DY * 3.6, z = position.z + 0.68}
+        local head = {x = position.x + DX * reach, y = position.y + DY * reach, z = start.z}
+        local handle = SHAPETEST.START_SHAPE_TEST_CAPSULE(start.x, start.y, start.z,
+            head.x, head.y, head.z, 0.75, 2 | 4 | 16, car, 7)
+        race.probe = handle ~= 0 and handle or nil
+        race.next_probe = now + 115
+    end
+    return race.obstacle
+end
+
+local function steer_opponent(now, side, position)
+    local car = race.opponent
+    local dt = clamp((now - race.last_tick) / 1000, 0, 0.075)
+    race.last_tick = now
+    local speed = race.speed
+    local blocked = blocked_ahead(car, position, speed, now)
+    if blocked then
+        race.blocked_since = race.blocked_since or now
+        speed = math.max(0, speed - dt * 24)
+    else
+        race.blocked_since = nil
+        speed = math.min(race.top_speed, speed + dt * race.acceleration * (1 - 0.54 * speed / race.top_speed))
+    end
+
+    if not ENTITY.IS_ENTITY_IN_AIR(car) then
+        local lateral_limit = math.min(5, speed * 0.27)
+        local sideways = clamp((RIVAL_LANE - side) * 1.45, -lateral_limit, lateral_limit)
+        local travel = math.max(speed, 7)
+        local aim = HEADING - math.deg(math.atan(sideways, travel))
+        local rotation = ENTITY.GET_ENTITY_ROTATION(car, 2)
+        local yaw_error = (aim - rotation.z + 180) % 360 - 180
+        local yaw = rotation.z + clamp(yaw_error, -95 * dt, 95 * dt)
+        local velocity = ENTITY.GET_ENTITY_SPEED_VECTOR(car, false)
+        ENTITY.SET_ENTITY_ROTATION(car, rotation.x, rotation.y, yaw, 2, true)
+        VEHICLE.SET_VEHICLE_STEER_BIAS(car, clamp(yaw_error * 0.018, -0.40, 0.40))
+        ENTITY.SET_ENTITY_VELOCITY(car, DX * speed + DY * sideways, DY * speed - DX * sideways, velocity.z)
+    end
+    race.speed = speed
+    return not race.blocked_since or now - race.blocked_since < 5500
+end
+
+local function crossed(before_along, before_side, along, side, half_width)
+    if before_along >= DISTANCE or along < DISTANCE then return nil end
+    local part = (DISTANCE - before_along) / (along - before_along)
+    local cross_side = before_side + (side - before_side) * part
+    if math.abs(cross_side) <= half_width then return part end
+end
+
+local function update_race(ped, now)
+    if not exists(race.player) or ENTITY.IS_ENTITY_DEAD(ped, false)
+        or driver_car(ped) ~= race.player then
+        clear_race()
+        announce("Heat cancelled. Get back in to try again.")
+        return
+    end
+    if not race.go_at then
+        stage_heat(now)
+        return
+    end
+    if not exists(race.opponent) or not exists(race.driver)
+        or ENTITY.IS_ENTITY_DEAD(race.driver, false) or not VEHICLE.IS_VEHICLE_DRIVEABLE(race.opponent, false)
+        or VEHICLE.GET_VEHICLE_BODY_HEALTH(race.opponent) < race.body - 225 then
+        clear_race()
+        announce("Opponent wrecked. This heat can be run again.")
+        return
+    end
+
+    draw_gate()
+    local along, side = score(race.player)
+    local rival_along, rival_side, rival_position = score(race.opponent)
+    if not race.started then
+        if along > 7 then
+            race_result(false, 0, "False start. Wait for GO to launch.")
+        elseif now < race.go_at then
+            draw(tostring(math.ceil((race.go_at - now) / 1000)),
+                round_names[#bracket] .. "  /  " .. race.entry.name .. "  /  Wait for GO")
+        else
+            race.started, race.last_tick, race.speed = now, now, 0
+            race.player_along, race.player_side = along, side
+            race.rival_along, race.rival_side = rival_along, rival_side
+            VEHICLE.SET_VEHICLE_HANDBRAKE(race.opponent, false)
+            draw("GO", "Cross the finish gate.")
+        end
+        return
+    end
+
+    local player_finish = crossed(race.player_along, race.player_side, along, side, FINISH_HALF_WIDTH)
+    local rival_finish = crossed(race.rival_along, race.rival_side, rival_along, rival_side, FINISH_HALF_WIDTH)
+    local elapsed = (now - race.started) / 1000
+    if player_finish or rival_finish then
+        local player_wins = player_finish and (not rival_finish or player_finish <= rival_finish)
+        race_result(not not player_wins, elapsed)
+    elseif elapsed >= 55 then
+        race_result(false, elapsed)
+    elseif not steer_opponent(now, rival_side, rival_position) then
+        clear_race()
+        announce("Traffic blocked the lane. This heat can be run again.")
+    else
+        race.player_along, race.player_side = along, side
+        race.rival_along, race.rival_side = rival_along, rival_side
+        local detail = ("%d / %d m    |    Rival %d m"):format(
+            math.floor(clamp(along, 0, DISTANCE)), math.floor(DISTANCE), math.floor(math.max(0, rival_along)))
+        if along > DISTANCE - 50 and math.abs(side) > FINISH_HALF_WIDTH then
+            detail = "Aim for the marked finish gate."
+        end
+        draw(("%.2f s"):format(elapsed), detail)
+    end
+end
+
+local function return_to_grid()
+    if not story_mode() or not bracket or race then return end
+    local car = driver_car(PLAYER.PLAYER_PED_ID())
+    if car == 0 or ENTITY.GET_ENTITY_SPEED(car) > 1
+        or not near(ENTITY.GET_ENTITY_COORDS(car, false), CENTER, 335) then
+        util.toast("Stop at the airfield in the driver seat before returning to staging.")
+        return
+    end
+    move_car(car, course_point(-12, PLAYER_LANE))
+    util.toast("Back at staging. Press J for your next heat.")
+end
+
+local root = menu.list(menu.my_root(), "Rival Circuit", {}, "Sandy Shores Night Drags")
+menu.action(root, "Stage next heat", {"rivalstage"}, "Join the bracket or line up for the next race. Default: J.", enter_heat)
+menu.action(root, "Return to staging", {"rivalreturn"}, "From a stop at the airfield, return to the start between heats.", return_to_grid)
+menu.action(root, "Cancel race", {"rivalcancel"}, "Cancel the current heat and keep your bracket.", function()
     if race then
-        finish_race("Race cancelled.")
-    elseif rival and rival.accepted_until then
-        retire_rival(util.current_time_millis())
+        clear_race()
+        announce("Heat cancelled. Press J to stage again.")
     end
 end)
-menu.toggle(root, "Roaming rivals", {}, "Find challengers on city roads, highways, and country roads.", function(value)
-    roaming = value
-    if not value and rival and rival.road then
-        retire_rival(util.current_time_millis())
+menu.action(root, "Leave tournament", {"rivalleave"}, "Withdraw from the current bracket.", function()
+    if bracket then
+        clear_race()
+        bracket = nil
+        announce("You left the tournament.")
     end
-end, true)
-menu.toggle(root, "Max-build rivals", {}, "Use the wildcard car pool and max performance mods at any rank.", function(value)
-    max_builds = value
+end)
+menu.toggle(root, "Max-build lineup", {}, "Load the wildest cars at the next meet.", function(value)
+    chaos = value
 end, false)
-menu.action(root, "Tournament standings", {"rivalstandings"}, "View your rank, wins, losses, and streak.", function()
-    util.toast(("%s rank  |  %d W / %d L  |  Streak %d, best %d"):format(
-        ranks[rank_index()].name, wins, losses, streak, best_streak))
+menu.action(root, "Tournament standings", {"rivalstandings"}, "Show the event hours, your round and your record.", function()
+    local status = bracket and (round_names[#bracket] .. " vs " .. find_opponent().name)
+        or (event_open() and "Open now" or "Opens at 20:00")
+    local lines = {("%s  |  %d titles  |  %d W / %d L  |  %d streak"):format(status, titles, wins, losses, streak)}
+    if bracket then
+        for index = 1, #bracket, 2 do
+            lines[#lines + 1] = bracket[index].name .. " vs " .. bracket[index + 1].name
+        end
+    end
+    util.toast(table.concat(lines, "\n"))
 end)
 
 util.on_stop(function()
     cleanup()
-    for _, pointer in pairs(buffers) do
-        memory.free(pointer)
-    end
+    for _, pointer in pairs(buffers) do memory.free(pointer) end
 end)
 util.create_tick_handler(function()
-    local held = util.is_key_down(CHALLENGE_KEY)
-    local pressed = held and not challenge_held
-    challenge_held = held
+    local held = util.is_key_down(STAGE_KEY)
+    local pressed = held and not stage_held
+    stage_held = held
     if not story_mode() then
         cleanup()
         return
     end
-    if #blips == 0 then
-        for _, venue in ipairs(venues) do
-            blips[#blips + 1] = map_pin(venue, "Rival Circuit: " .. venue.name)
-        end
+    if not map_blip then
+        map_blip = map_pin(meet_point, "Sandy Shores Night Drags", 17)
     end
-    if HUD.IS_PAUSE_MENU_ACTIVE() then
-        return
-    end
-    if pressed and not menu.is_open() then
-        challenge()
-    end
+    if HUD.IS_PAUSE_MENU_ACTIVE() then return end
+
     local now = util.current_time_millis()
     local ped = PLAYER.PLAYER_PED_ID()
+    local position = ENTITY.GET_ENTITY_COORDS(ped, false)
+    if pressed and not menu.is_open() then enter_heat() end
+
     if race then
+        if meet and near(position, meet_point, 155) then update_meet(now) end
         update_race(ped, now)
-    elseif result and now < result_until then
-        draw(result, ("%s rank   %d W / %d L   |   %d streak"):format(ranks[rank_index()].name, wins, losses, streak))
-    else
-        update_encounter(ENTITY.GET_ENTITY_COORDS(ped, false), driver_car(ped), now)
+        return
+    end
+    if not near(position, CENTER, 650) then
+        bracket = nil
+        close_meet()
+        return
+    end
+    if (event_open() or bracket) and near(position, meet_point, 155) then
+        if not meet then open_meet(now) end
+        update_meet(now)
+    elseif meet and not bracket and (not event_open() or not near(position, meet_point, 460)) then
+        close_meet()
+    end
+
+    if result and now < result_until then
+        draw(result, bracket and "Return to staging for your next heat." or "Sandy Shores Night Drags")
+    elseif near(position, meet_point, 150) then
+        if bracket then
+            draw(round_names[#bracket]:upper(), "Next: " .. find_opponent().name .. "  /  Press J near staging")
+        else
+            draw("SANDY SHORES NIGHT DRAGS", event_open() and "8-car bracket  /  Get in a car and press J"
+                or "Closed  /  20:00–04:00 GTA time")
+        end
     end
 end)

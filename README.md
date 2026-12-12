@@ -102,22 +102,23 @@ cuts spark and resumes below its RPM threshold.
 
 ## Rival Circuit
 
-Install and start [Rival Circuit.lua](Rival%20Circuit.lua) in Stand. Roaming
-rivals can show up on city roads, highways, or country roads. Watch for their
-horn, headlights, wave, and **Rival Signaling** prompt. Press **J** or select
-**Rival Circuit → Stage drag race**, then stop on a wide, clear straight to
-stage a road race. Select **Look for a rival** to check the road ahead.
+Install and start [Rival Circuit.lua](Rival%20Circuit.lua) in Stand. The
+**Sandy Shores Night Drags** meet runs from **20:00 to 04:00 in GTA time**.
+Look for the airfield's race marker. The meet has a custom-car lineup and
+NPCs sitting on cars, cheering, drinking, and smoking beside the strip.
 
-For a 402 m drag, drive to the Sandy Shores Airfield or LSIA race marker,
-line up on a clear runway, and press **J**. Terminal and Grapeseed still have
-parked rivals and shorter races.
+Bring your own car. Stop near staging and press **J**, or choose **Stage next
+heat** in the Rival Circuit menu. The script lines up both cars for a 402 m
+drag. Wait for **GO** and cross the marked finish gate. You can change lanes
+during a heat. Between wins, drive back to the start or stop and select
+**Return to staging**.
 
-Wins advance you from Street through Pro, Elite, and Champion. After three
-consecutive wins, rivals bring max-performance builds from a wildcard pool
-that includes supported GTA Online-era cars. **Max-build rivals** enables
-those cars at any rank. **Tournament standings** shows your rank and streak.
-The opponent follows a finish target, corrects its lane, and brakes for
-traffic ahead. A blocked lane can void the race.
+The eight-driver knockout has a quarterfinal, semifinal, and final. You drive
+your own heats, and the bracket resolves the other pairings in the background.
+Winning the final earns a title. **Tournament standings** shows your round,
+titles, and record. **Max-build lineup** brings the strongest cars to the next
+meet. The course uses the long Sandy Shores runway centerline documented by
+[FiveM-Localizer](https://github.com/Wetter42/FiveM-Localizer).
 
 ## Hitman
 
