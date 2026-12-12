@@ -102,15 +102,22 @@ cuts spark and resumes below its RPM threshold.
 
 ## Rival Circuit
 
-Install and start [Rival Circuit.lua](Rival%20Circuit.lua) in Stand. Bring your
-own car to a **Rival Circuit** map marker. At Sandy Shores Airfield or LSIA,
-stop facing down a clear runway. Open **Rival Circuit → Stage drag race**,
-wait for **GO**, and race to the finish marker. Airport races are 402 m.
+Install and start [Rival Circuit.lua](Rival%20Circuit.lua) in Stand. Roaming
+rivals can show up on city roads, highways, or country roads. Watch for their
+horn, headlights, wave, and **Rival Signaling** prompt. Press **J** or select
+**Rival Circuit → Stage drag race**, then stop on a wide, clear straight to
+stage a road race. Select **Look for a rival** to check the road ahead.
 
-Terminal and Grapeseed have short drag races and parked NPC rivals. Stage a
-race beside one to challenge that rival. Wins advance you from Street through
-Pro, Elite, and Champion, with faster cars and different custom builds.
-**Tournament standings** shows this session's record.
+For a 402 m drag, drive to the Sandy Shores Airfield or LSIA race marker,
+line up on a clear runway, and press **J**. Terminal and Grapeseed still have
+parked rivals and shorter races.
+
+Wins advance you from Street through Pro, Elite, and Champion. After three
+consecutive wins, rivals bring max-performance builds from a wildcard pool
+that includes supported GTA Online-era cars. **Max-build rivals** enables
+those cars at any rank. **Tournament standings** shows your rank and streak.
+The opponent follows a finish target, corrects its lane, and brakes for
+traffic ahead. A blocked lane can void the race.
 
 ## Hitman
 
