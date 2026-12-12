@@ -36,6 +36,7 @@ local ROADSIDE_REPAIR_MS, LIMP_HEALTH, REPAIR_RANGE = 3500, 550, 3.75
 local MENU_REPAIR_HEALTH = 850
 local FUEL_CAPACITY, FUEL_PRICE = 55, 4
 local PUMP_RANGE, VEHICLE_PUMP_RANGE, REFUEL_INTERVAL_MS = 3.75, 7.5, 500
+local FORECOURT_RANGE, REFUEL_CAR_RANGE = 24, 8
 local PUMP_MODELS = {
     -2007231801, 1339433404, 1694452750, 1933174915, -462817101, -469694731, -164877493,
 }
@@ -394,9 +395,9 @@ menu.toggle(root, "Redline engine damage", {}, "Sustained redlining builds heat 
     damage_enabled = value
     reset_limiter()
 end, true)
-menu.toggle(root, "Fuel system", {}, "Track fuel and pay for fill-ups at gas pumps.", function(value)
+menu.toggle(root, "Fuel system", {}, "Turn fuel use, the fuel gauge, and fuel-related stalls on or off.", function(value)
     fuel_enabled = value
-    next_fill_at = nil
+    next_fill_at, fill_error = nil, nil
 end, true)
 menu.toggle(root, "Gas station markers", {}, "Show fuel icons on the map.", function(value)
     show_gas_stations = value
@@ -604,6 +605,16 @@ end
 local function update_fuel(vehicle, pointer, rpm, now)
     if not fuel_enabled then
         last_fuel_sample = nil
+        local tank = tanks[vehicle]
+        if tank and tank.pointer == pointer and tank.starved then
+            tank.starved = nil
+            local engine = engines[vehicle]
+            if not (engine and engine.pointer == pointer and engine.fault == "stalled")
+                and VEHICLE.GET_VEHICLE_ENGINE_HEALTH(vehicle) > 0
+                and not VEHICLE.GET_IS_VEHICLE_ENGINE_RUNNING(vehicle) then
+                VEHICLE.SET_VEHICLE_ENGINE_ON(vehicle, true, true, false)
+            end
+        end
         return nil
     end
     local tank = get_tank(vehicle, pointer)
@@ -648,6 +659,22 @@ local function usable_pump(pump)
         and not ENTITY.IS_ENTITY_DEAD(pump, false) and not FIRE.IS_ENTITY_ON_FIRE(pump)
 end
 
+local function on_station_forecourt(position, car_position)
+    if distance_squared(position, car_position) > REFUEL_CAR_RANGE^2 then
+        return false
+    end
+    for _, station in ipairs(GAS_STATIONS) do
+        local coords = station.center
+        local center = {x = coords[1], y = coords[2], z = coords[3]}
+        if math.abs(position.z - center.z) < 4 and math.abs(car_position.z - center.z) < 4
+            and distance_squared(position, center) <= FORECOURT_RANGE^2
+            and distance_squared(car_position, center) <= FORECOURT_RANGE^2 then
+            return true
+        end
+    end
+    return false
+end
+
 local function find_pump(position, car_position, now)
     if now >= pump_scan_at then
         pump_scan_at = now + 350
@@ -687,7 +714,7 @@ local function find_pump(position, car_position, now)
             end
         end
     end
-    return false
+    return on_station_forecourt(position, car_position)
 end
 
 local function read_cash(stat)
@@ -763,7 +790,7 @@ local function refuel_target(now)
     local car_position = ENTITY.GET_ENTITY_COORDS(vehicle, false)
     local position = ENTITY.GET_ENTITY_COORDS(ped, false)
     if not find_pump(position, car_position, now) then
-        return nil, "Park right beside a pump and stay near the car."
+        return nil, "Park at a marked gas station and get out beside your car or a pump."
     end
     if tank.liters >= FUEL_CAPACITY then
         return nil, "The tank is already full."
@@ -800,7 +827,7 @@ local function refuel_near_pump(now)
     return true
 end
 
-menu.action(root, "Refuel at pump", {"drivedialrefuel"}, "Buy fuel while standing beside a gas pump near your parked car.", function()
+menu.action(root, "Refuel at pump", {"drivedialrefuel"}, "Buy fuel while standing by your car at a gas station.", function()
     if not story_mode() then
         return
     end

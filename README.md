@@ -54,8 +54,10 @@ get out, and stand beside it. Hold **E** to buy fuel gradually, or choose
 tank.
 
 Fuel costs **$4 per liter** from Michael's, Franklin's, or Trevor's Story Mode
-cash. The **Fuel system** toggle disables the simulation, and **Gas station
-markers** hides the map icons. Fuel levels last for the current script session.
+cash. If a pump is missed, stand beside your parked car within the marked gas
+station forecourt. Switch off **Drive Dial → Fuel system** to hide fuel, remove
+station icons, and disable fuel consumption and empty-tank stalls. Fuel levels
+last for the current script session.
 
 ## Overheating and repair
 
@@ -97,3 +99,25 @@ documented in [GTAVManualTransmission](https://github.com/ikt32/GTAVManualTransm
 The limiter's short drop and recovery are based on how the
 [rusEFI hard limiter](https://github.com/rusefi/rusefi/blob/master/firmware/controllers/limp_manager.cpp)
 cuts spark and resumes below its RPM threshold.
+
+## Rival Circuit
+
+Install and start [Rival Circuit.lua](Rival%20Circuit.lua) in Stand. Bring your
+own car to a **Rival Circuit** map marker. At Sandy Shores Airfield or LSIA,
+stop facing down a clear runway. Open **Rival Circuit → Stage drag race**,
+wait for **GO**, and race to the finish marker. Airport races are 402 m.
+
+Terminal and Grapeseed have short drag races and parked NPC rivals. Stage a
+race beside one to challenge that rival. Wins advance you from Street through
+Pro, Elite, and Champion, with faster cars and different custom builds.
+**Tournament standings** shows this session's record.
+
+## Hitman
+
+Install and start [Hitman.lua](Hitman.lua) in Stand. Choose **Hitman → Accept
+contract**, follow the map route to the target, eliminate the target NPC, and
+leave the area. Rank increases every two completions. Higher ranks add more
+guards, armor, heavier weapons, reinforcements, and armored security vehicles.
+
+Both scripts run in Story Mode and keep progression for the current script
+session. Each script can be installed and run on its own.
