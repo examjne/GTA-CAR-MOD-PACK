@@ -52,6 +52,8 @@ end
 local launch = course_point(0, 0)
 local meet_point = show_point(28, 0)
 local finish_line = course_point(DISTANCE, 0)
+local finish_left = course_point(DISTANCE, -FINISH_HALF_WIDTH)
+local finish_right = course_point(DISTANCE, FINISH_HALF_WIDTH)
 
 local function story_mode()
     return not util.is_session_started() and not util.is_session_transition_active()
@@ -121,10 +123,12 @@ local function draw(title, detail)
 end
 
 local function draw_gate()
-    -- A wide finish gate makes the finish visible even without the minimap.
-    GRAPHICS.DRAW_MARKER(1, finish_line.x, finish_line.y, finish_line.z - 0.25,
-        0, 0, 0, 0, 0, HEADING, FINISH_HALF_WIDTH * 2, 2.0, 0.32,
-        255, 122, 38, 135, false, false, 2, false, "", "", false)
+    -- Stand's DRAW_MARKER wrapper can fault when it passes texture arguments to GTA.
+    local left, right = finish_left, finish_right
+    local ground, top = finish_line.z + 0.1, finish_line.z + 4.1
+    GRAPHICS.DRAW_LINE(left.x, left.y, ground, left.x, left.y, top, 255, 122, 38, 255)
+    GRAPHICS.DRAW_LINE(right.x, right.y, ground, right.x, right.y, top, 255, 122, 38, 255)
+    GRAPHICS.DRAW_LINE(left.x, left.y, top, right.x, right.y, top, 255, 122, 38, 255)
 end
 
 local function choose_entry(index, tier)
